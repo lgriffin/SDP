@@ -197,3 +197,24 @@ def test_dr4s_mass_methods_are_matched_to_their_orbit_like_dr3s() -> None:
     )
     kept = nss.one_mass_per_orbit(table)
     assert kept.column("combination_method").to_pylist() == ["ORBITAL_M1", "ORBITAL_LIA_M1"]
+
+
+@pytest.mark.req("DSI-023")
+def test_a_dr4_answer_or_saved_part_without_semi_major_axis_is_refused(tmp_path: Path) -> None:
+    """DR4's Orbital solutions have no Thiele-Innes elements, so a0 must come with every DR4 part."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from sdp.adapters.archives import gaia_releases as gr
+
+    dr4 = gr.load_releases()["dr4"]
+    table = pa.table(rows([5], ["Orbital"], ["ORBITAL_M1"], [0.8]))
+    with pytest.raises(ValueError, match="semi_major_axis"):
+        nss._checked(table, "DR4 part", dr4)
+    assert nss._checked(table, "DR3 part").num_rows == 1
+    parts = tmp_path / "parts"
+    parts.mkdir()
+    (parts / "release.txt").write_text("gaia:DR4\n", "utf-8")
+    pq.write_table(table, parts / "part-001-of-001.parquet")
+    with pytest.raises(ValueError, match="semi_major_axis"):
+        nss.fetch_orbits(PrimedService(), parts=1, parts_dir=parts, mode="sync", release=dr4)

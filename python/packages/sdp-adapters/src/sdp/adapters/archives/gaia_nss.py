@@ -149,10 +149,13 @@ def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     return table.take(pa.array(keep, type=pa.int64()))
 
 
-def _checked(table: pa.Table, what: str) -> pa.Table:
+def _checked(table: pa.Table, what: str, r: GaiaRelease | None = None) -> pa.Table:
     if table.num_rows >= MAXREC:
         raise ValueError(f"{what}: {table.num_rows} rows reached MAXREC; ask in more parts")
-    missing = [c for c in (*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS) if c not in table.column_names]
+    required = [*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS]
+    if r is not None and r.orbit_size == "semi_major_axis":
+        required.append("semi_major_axis")  # the only size DR4's Orbital solutions carry
+    missing = [c for c in required if c not in table.column_names]
     if missing:
         raise ValueError(f"{what}: the answer lacks columns {missing}")
     extra = [c for c in OPTIONAL_COLUMNS if c in table.column_names]
@@ -182,7 +185,7 @@ def fetch_targets(
     what = f"Gaia {r.name.upper()} orbits of targets"
     query = targets_query(source_ids, r)
     table = run_sync(transport, sync_request(service_url or r.tap, query, MAXREC), what)
-    return _with_metadata(one_mass_per_orbit(_checked(table, what)), query, 1, r)
+    return _with_metadata(one_mass_per_orbit(_checked(table, what, r)), query, 1, r)
 
 
 def fetch_orbits(
@@ -222,14 +225,14 @@ def fetch_orbits(
     for i, (lo, hi) in enumerate(spans):
         saved = parts_dir / f"part-{i + 1:03d}-of-{parts:03d}.parquet" if parts_dir is not None else None
         if saved is not None and saved.exists():
-            table = pq.read_table(saved)
+            table = _checked(pq.read_table(saved), f"saved {saved.name}", r)
         else:
             what = f"Gaia {r.name.upper()} orbits part {i + 1}/{len(spans)}"
             if mode == "async":
                 table = run_async(transport, url, orbit_query(lo, hi, r), MAXREC, what, sleep=sleep)
             else:
                 table = run_sync(transport, sync_request(url, orbit_query(lo, hi, r), MAXREC), what)
-            table = _checked(table, f"Gaia {r.name.upper()} orbits {lo}..{hi}")
+            table = _checked(table, f"Gaia {r.name.upper()} orbits {lo}..{hi}", r)
             if saved is not None:
                 saved.parent.mkdir(parents=True, exist_ok=True)
                 tmp = saved.with_suffix(".tmp")

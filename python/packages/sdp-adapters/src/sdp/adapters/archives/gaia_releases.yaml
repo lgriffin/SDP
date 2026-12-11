@@ -48,6 +48,8 @@ releases:
       # DR3's binary_masses is DR4's nss_masses: same columns (m1, m2 and their bounds, fluxratio_lower/
       # upper, combination_method, flag); its combination_method values are ORBITAL_M1, ORBITAL_LIA_M1, ...
       binary_masses: gaiadr4.nss_masses
+      # the DR3 -> DR4 star match the delta uses (dr4_delta.json "matches")
+      dr3_neighbourhood: gaiadr4.dr3_neighbourhood
     bulk: https://cdn.gea.esac.esa.int/Gaia/gdr4/gaia_source/
     # SDP's column name -> the release's own, only where they differ
     columns:
