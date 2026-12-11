@@ -173,6 +173,9 @@ def companion_masses(
     gaia_low = _col(orbits, "m2_lower", n)
 
     a0 = photocentre_semimajor_mas(a, b, f, g)
+    if "semi_major_axis" in orbits:
+        # DR4's Orbital solutions give a0 itself (Campbell elements) and leave A, B, F, G empty
+        a0 = np.where(np.isfinite(a0), a0, np.asarray(orbits["semi_major_axis"], dtype=float))
     with np.errstate(divide="ignore", invalid="ignore"):
         fm = mass_function_msun(a0, plx, period)
     m2 = companion_mass(fm, m1)

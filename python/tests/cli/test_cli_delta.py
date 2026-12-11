@@ -244,8 +244,22 @@ def test_a_dr4_comparison_runs_only_under_the_frozen_selection(
     assert result.exit_code != 0 and "frozen" in str(result.exception)
 
 
+def _dr4_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """gaia_releases.yaml as it was before release day: DR4's names not yet checked."""
+    from dataclasses import replace
+
+    from sdp.adapters.archives import gaia_releases
+
+    real = gaia_releases.load_releases()
+    patched = {**real, "dr4": replace(real["dr4"], confirmed=False, confirmed_on=None)}
+    monkeypatch.setattr(gaia_releases, "load_releases", lambda path=None: patched)
+
+
 @pytest.mark.req("DSI-027")
-def test_a_dr4_fetch_is_refused_until_its_names_are_confirmed(fakes: dict[str, list[str]], tmp_path: Path) -> None:
+def test_a_dr4_fetch_is_refused_until_its_names_are_confirmed(
+    fakes: dict[str, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _dr4_unconfirmed(monkeypatch)
     result = runner.invoke(
         cli.app, ["delta", "fetch", "--release", "dr4", "--cluster", "NGC_2682", "--out", str(tmp_path)]
     )

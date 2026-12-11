@@ -1786,6 +1786,8 @@ def archive_gaia_check(
     wanted: dict[str, list[str]] = {"gaia_source": source_columns}
     if "nss_two_body_orbit" in r.tables:
         wanted["nss_two_body_orbit"] = ["source_id", *gaia_nss.ORBIT_COLUMNS]
+        if r.orbit_size == "semi_major_axis":
+            wanted["nss_two_body_orbit"].append("semi_major_axis")
         wanted["binary_masses"] = ["source_id", *gaia_nss.MASS_COLUMNS]
     result = check_release(r, transport, wanted, (lambda url: http_get(url, transport)) if bulk else None)
     emit({**result.to_document(), "confirmed_in_file": r.confirmed})

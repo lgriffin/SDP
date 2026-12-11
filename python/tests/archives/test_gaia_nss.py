@@ -185,3 +185,15 @@ def test_a_job_that_never_finishes_is_aborted_and_reported_as_a_timeout() -> Non
         )
     assert caught.value.status == 408
     assert f"POST {nss.GAIA_TAP}/async/job1/phase" in service.sent
+
+
+@pytest.mark.req("DSI-023")
+def test_dr4s_mass_methods_are_matched_to_their_orbit_like_dr3s() -> None:
+    """DR4 writes ORBITAL_M1 and ORBITAL_LIA_M1 where DR3 wrote Orbital+M1 (live nss_masses, 2026-12-11)."""
+    import pyarrow as pa
+
+    table = pa.table(
+        rows([5, 5, 6, 6], ["Orbital"] * 4, ["SB2_M1", "ORBITAL_M1", "SB1_M1", "ORBITAL_LIA_M1"], [0.8] * 4)
+    )
+    kept = nss.one_mass_per_orbit(table)
+    assert kept.column("combination_method").to_pylist() == ["ORBITAL_M1", "ORBITAL_LIA_M1"]

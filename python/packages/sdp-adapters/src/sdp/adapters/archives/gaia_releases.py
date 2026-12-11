@@ -44,6 +44,11 @@ class GaiaRelease:
     confirmed_on: str | None = None
     #: SDP's column name -> the release's own, only where the release renamed one
     columns: Mapping[str, str] = field(default_factory=dict)
+    #: SDP's columns the release no longer publishes: left out of its source, its bulk copy and the check
+    dropped: tuple[str, ...] = ()
+    #: how the release gives an astrometric orbit's size: ``thiele_innes`` (A, B, F, G; DR3) or
+    #: ``semi_major_axis`` (the photocentre's a0 in mas, Campbell elements; DR4's Orbital solutions)
+    orbit_size: str = "thiele_innes"
 
     def __post_init__(self) -> None:
         for role, table in self.tables.items():
@@ -56,6 +61,11 @@ class GaiaRelease:
             raise ValueError(f"{self.name}: a confirmed release says when (confirmed_on)")
         if self.bulk is not None and not self.bulk.endswith("/"):
             raise ValueError(f"{self.name}: the bulk folder must end in /")
+        for c in self.dropped:
+            if not _COLUMN.match(c):
+                raise ValueError(f"{self.name}: dropped column {c!r} is not a plain name")
+        if self.orbit_size not in ("thiele_innes", "semi_major_axis"):
+            raise ValueError(f"{self.name}: orbit_size {self.orbit_size!r} is not thiele_innes or semi_major_axis")
 
     def table(self, role: str) -> str:
         try:
@@ -86,6 +96,8 @@ class GaiaRelease:
             doi=str(doc["doi"]) if doc.get("doi") else None,
             orbits_citation=str(doc.get("orbits_citation") or ""),
             columns={str(k): str(v) for k, v in dict(doc.get("columns") or {}).items()},
+            dropped=tuple(str(c) for c in (doc.get("dropped") or ())),
+            orbit_size=str(doc.get("orbit_size") or "thiele_innes"),
         )
 
 
@@ -137,6 +149,7 @@ def gaia_source(name: str, releases: Mapping[str, GaiaRelease] | None = None) ->
         return base
     descriptor = replace(
         base.descriptor,
+        columns=tuple(c for c in base.descriptor.columns if c.name not in r.dropped),
         release_label=r.label,
         table=r.table("gaia_source"),
         dialect_id=f"gaia-{r.name}",
@@ -194,6 +207,8 @@ def check_release(
             problems.append(f"{table}: the archive has no such table")
             continue
         for c in ours:
+            if c in r.dropped:
+                continue
             if r.column(c).lower() not in names:
                 problems.append(f"{table}: no column {r.column(c)!r} (SDP reads it as {c!r})")
     count: int | None = None

@@ -297,6 +297,17 @@ def test_a_uc06_screen_matches_the_field_on_crowding_and_gives_the_stacked_verdi
     assert bad.exit_code != 0 and "'trial' or 'uc06'" in str(bad.exception)
 
 
+def _dr4_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """gaia_releases.yaml as it was before release day: DR4's names not yet checked."""
+    from dataclasses import replace
+
+    from sdp.adapters.archives import gaia_releases
+
+    real = gaia_releases.load_releases()
+    patched = {**real, "dr4": replace(real["dr4"], confirmed=False, confirmed_on=None)}
+    monkeypatch.setattr(gaia_releases, "load_releases", lambda path=None: patched)
+
+
 def _dr4_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
     """gaia_releases.yaml as it will be on release day: DR4's names confirmed."""
     from dataclasses import replace
@@ -309,7 +320,10 @@ def _dr4_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.req("DSI-027")
-def test_a_uc06_screen_reads_dr4_by_default_and_refuses_while_its_names_are_unconfirmed(data: Path) -> None:
+def test_a_uc06_screen_reads_dr4_by_default_and_refuses_while_its_names_are_unconfirmed(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _dr4_unconfirmed(monkeypatch)
     result = runner.invoke(cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "uc06"])
     assert result.exit_code != 0
     assert "gaia-check --release dr4" in str(result.exception)

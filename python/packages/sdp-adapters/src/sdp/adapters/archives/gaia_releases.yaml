@@ -37,15 +37,27 @@ releases:
 
   dr4:
     label: "gaia:DR4"
-    # Released 2 December 2026. Until then every name below follows DR3's pattern and is a guess.
-    confirmed: false
+    # Released 2 December 2026. Names checked against the live archive's TAP_SCHEMA on 11 December 2026
+    # (`sdp archive gaia-check --release dr4`). The bulk folder is checked again on the PC before the copy.
+    confirmed: true
+    confirmed_on: "2026-12-11"
     tap: https://gea.esac.esa.int/tap-server/tap
     tables:
       gaia_source: gaiadr4.gaia_source
       nss_two_body_orbit: gaiadr4.nss_two_body_orbit
-      binary_masses: gaiadr4.binary_masses
+      # DR3's binary_masses is DR4's nss_masses: same columns (m1, m2 and their bounds, fluxratio_lower/
+      # upper, combination_method, flag); its combination_method values are ORBITAL_M1, ORBITAL_LIA_M1, ...
+      binary_masses: gaiadr4.nss_masses
     bulk: https://cdn.gea.esac.esa.int/Gaia/gdr4/gaia_source/
-    # SDP's column name -> the release's own, only where they differ (empty while DR3's names hold)
-    columns: {}
-    citation: "Gaia Collaboration 2026, Gaia Data Release 4 (to complete on release day)"
-    orbits_citation: "Gaia Collaboration 2026, Gaia DR4 non-single stars (to complete on release day)"
+    # SDP's column name -> the release's own, only where they differ
+    columns:
+      nss_solution_type: solution_type
+      goodness_of_fit: gof
+      # the same bitwise code; DR4 adds values (2015, 2079) for its extra astrometric parameters
+      astrometric_params_solved: astrometric_params
+    # SDP's columns DR4's gaia_source no longer has
+    dropped: [duplicated_source, rv_template_teff]
+    # DR4's Orbital solutions carry semi_major_axis (a0) and leave the Thiele-Innes elements empty
+    orbit_size: semi_major_axis
+    citation: "Gaia Collaboration, Brown & Vallenari 2026, Gaia Data Release 4: content and properties (submitted); https://gea.esac.esa.int/archive/documentation/GDR4/"
+    orbits_citation: "Gaia DR4 documentation, non-single stars (nss_two_body_orbit, nss_masses); https://gea.esac.esa.int/archive/documentation/GDR4/"

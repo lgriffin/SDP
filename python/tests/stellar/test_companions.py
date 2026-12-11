@@ -435,3 +435,16 @@ def test_holm_adjusts_in_the_given_order() -> None:
 def test_a_screen_under_crowding_settings_needs_each_stars_crowding(sky: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="crowding column"):
         c.screen(sky["clusters"], sky["stars"], sky["orbits"], sky["field"], UC06)
+
+
+def test_an_orbit_given_as_its_semi_major_axis_gives_the_same_size_as_its_thiele_innes_elements() -> None:
+    """DR4's Orbital solutions carry a0 (semi_major_axis) and leave A, B, F, G empty (live archive, 2026-12-11)."""
+    orbits = orbit_rows([1.0, 0.9], [9.0, 0.3], [2.0, 5.0], [185.0, 400.0], [True, False])
+    ti = c.companion_masses(orbits, SETTINGS)["a0_mas"]
+    campbell = dict(orbits)
+    for x in "abfg":
+        campbell[f"{x}_thiele_innes"] = np.full(2, np.nan)
+    campbell["semi_major_axis"] = ti.copy()
+    got = c.companion_masses(campbell, SETTINGS)
+    assert np.allclose(got["a0_mas"], ti)
+    assert np.allclose(got["mass_function_msun"], c.companion_masses(orbits, SETTINGS)["mass_function_msun"])

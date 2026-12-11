@@ -73,6 +73,9 @@ MASS_COLUMNS = (
     "flag",
 )
 
+#: read only from a release whose orbits carry it (``orbit_size: semi_major_axis`` in gaia_releases.yaml)
+OPTIONAL_COLUMNS = ("semi_major_axis",)
+
 
 def ranges(parts: int = PARTS) -> list[tuple[int, int]]:
     """Closed source_id ranges that cover every id exactly once."""
@@ -95,11 +98,16 @@ def _select(r: GaiaRelease | None = None) -> str:
         + [r.select("g", c) for c in SOURCE_COLUMNS]
         + [r.select("b", c) for c in MASS_COLUMNS]
     )
+    # DR4 gives its Orbital solutions as Campbell elements: a0 is semi_major_axis and A, B, F, G are empty
+    size = "a_thiele_innes"
+    if r.orbit_size == "semi_major_axis":
+        cols.append(r.select("n", "semi_major_axis"))
+        size = "semi_major_axis"
     return (
         f"SELECT {', '.join(cols)} FROM {r.table('nss_two_body_orbit')} AS n "
         f"JOIN {r.table('gaia_source')} AS g ON g.{sid} = n.{sid} "
         f"LEFT OUTER JOIN {r.table('binary_masses')} AS b ON b.{sid} = n.{sid} "
-        f"WHERE n.{r.column('a_thiele_innes')} IS NOT NULL"
+        f"WHERE n.{r.column(size)} IS NOT NULL"
     )
 
 
@@ -117,6 +125,12 @@ def targets_query(source_ids: Sequence[int], r: GaiaRelease | None = None) -> st
     return f"{_select(r)} AND n.{r.column('source_id')} IN ({', '.join(str(s) for s in ids)})"
 
 
+def _combines(method: str | None, kind: str) -> bool:
+    """Whether a mass row combines this solution type: DR3 writes ``Orbital+M1``, DR4 ``ORBITAL_M1`` (and
+    ``ORBITAL_LIA_M1`` with the RVS orbit)."""
+    return (method or "").upper().replace("+", "_").startswith(f"{(kind or '').upper()}_")
+
+
 def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     """One row per (source_id, solution type). ``binary_masses`` holds a row per way of combining a
     star's solutions (``Orbital+M1``, ``SB2+M1``, ...), so the join repeats an orbit; the row kept is the
@@ -127,7 +141,7 @@ def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     m1 = table.column("m1").to_pylist()
     best: dict[tuple[int, str], tuple[int, int]] = {}
     for i, (sid, kind, method, mass) in enumerate(zip(ids, kinds, methods, m1, strict=True)):
-        rank = 0 if (method or "").startswith(f"{kind}+") and mass is not None else 1 if mass is not None else 2
+        rank = 0 if _combines(method, kind) and mass is not None else 1 if mass is not None else 2
         key = (sid, kind)
         if key not in best or rank < best[key][0]:
             best[key] = (rank, i)
@@ -141,7 +155,8 @@ def _checked(table: pa.Table, what: str) -> pa.Table:
     missing = [c for c in (*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS) if c not in table.column_names]
     if missing:
         raise ValueError(f"{what}: the answer lacks columns {missing}")
-    return table.select([*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS])
+    extra = [c for c in OPTIONAL_COLUMNS if c in table.column_names]
+    return table.select([*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS, *extra])
 
 
 def _with_metadata(table: pa.Table, query: str, parts: int, r: GaiaRelease | None = None) -> pa.Table:
