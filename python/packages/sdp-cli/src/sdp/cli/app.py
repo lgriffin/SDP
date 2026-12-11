@@ -1694,6 +1694,7 @@ def archive_bulk(
     descriptor = load_sources()[source].descriptor
     publisher = PUBLISHERS[source]
     renames: dict[str, str] = {}
+    dropped: tuple[str, ...] = ()
     if source == "gaia" and release != "dr3":
         from sdp.adapters.archives.bulk import gaia_publisher
         from sdp.adapters.archives.gaia_releases import UnconfirmedRelease, confirmed_release, gaia_source
@@ -1705,14 +1706,23 @@ def archive_bulk(
         if r.bulk is None:
             raise DomainError(f"Gaia {release} has no bulk folder in gaia_releases.yaml")
         descriptor = gaia_source(release).descriptor
-        publisher = gaia_publisher(r.bulk)
+        publisher = gaia_publisher(r.bulk, r.bulk_format)
         renames = dict(r.columns)
+        dropped = r.dropped
     if base_url is not None:
         # a folder the person names (a copy of their own) holds what it holds: the release's count is not asked
         publisher = replace(publisher, mirrors=(base_url,), file_count=None)
     subsets = load_subsets()
     if subset is not None and subset not in subsets:
         raise typer.BadParameter(f"unknown subset {subset!r}; known: {sorted(subsets)}", param_hint="--subset")
+    if subset is not None and dropped:
+        # a column the release no longer publishes (DR4's rv_template_teff) is left out of the subset too
+        kept_subset = subsets[subset]
+        if kept_subset.keep_rows_with in dropped:
+            raise DomainError(
+                f"Gaia {release} no longer has {kept_subset.keep_rows_with}, which subset {subset} keeps rows by"
+            )
+        subsets[subset] = replace(kept_subset, columns=tuple(c for c in kept_subset.columns if c.name not in dropped))
     sweep = BulkSweep(
         store=artifact_store(Path(root)),
         descriptor=descriptor,
@@ -1786,6 +1796,11 @@ def archive_gaia_check(
     wanted: dict[str, list[str]] = {"gaia_source": source_columns}
     if "nss_two_body_orbit" in r.tables:
         wanted["nss_two_body_orbit"] = ["source_id", *gaia_nss.ORBIT_COLUMNS]
+        if r.orbit_size == "semi_major_axis":
+            wanted["nss_two_body_orbit"].append("semi_major_axis")
+    if "dr3_neighbourhood" in r.tables:
+        # the delta's DR3 -> DR4 star match (dr4_delta.json "matches")
+        wanted["dr3_neighbourhood"] = ["source_id", "dr3_source_id", "angular_distance"]
         wanted["binary_masses"] = ["source_id", *gaia_nss.MASS_COLUMNS]
     result = check_release(r, transport, wanted, (lambda url: http_get(url, transport)) if bulk else None)
     emit({**result.to_document(), "confirmed_in_file": r.confirmed})

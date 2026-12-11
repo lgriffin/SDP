@@ -2,6 +2,9 @@
   "protocol": "uc06-gaia-dr4-clusters",
   "status": "PREDECLARED: protocol UC-06 Part B. Choices accepted by Leigh on 17 November 2026; on 18 November 2026, after the DR3 dry run already showed a wobble excess, Leigh chose dark partners to decide. Before Gaia DR4 (2 December 2026).",
   "frozen_on": "2026-11-17",
+  "amendments": [
+    "Amendment 1 (11 December 2026, after Gaia DR4's release, before any cluster was screened): it adds DR4's vocabulary to the orbit settings and removes nothing, so the DR3 dry run is unchanged. combination_methods: DR3's Orbital+M1 is written ORBITAL_M1 in DR4, and ORBITAL_LIA_M1 (the same Orbital solution combined with Gaia's RVS orbit) is added (v1: Orbital+M1 only). measured_flux_ratio (new): for ORBITAL_LIA_M1 Gaia measures the flux ratio instead of testing main-sequence ones, so the partner is dark when that ratio's 84% level is below 1 and its 16% mass level is above the star's own mass, because a main-sequence partner heavier than the star would outshine it. solution_types is unchanged; DR4 has no OrbitalTargetedSearchValidated or OrbitalAlternativeValidated, so only Orbital matches there. DR4 has no AMRF class III flag. See docs/protocols/uc06-gaia-dr4-clusters.md, Amendment 1."
+  ],
   "source_release": "gaia:DR4",
   "orbits": {
     "solution_types": [
@@ -10,8 +13,17 @@
       "OrbitalAlternativeValidated"
     ],
     "combination_methods": [
-      "Orbital+M1"
+      "Orbital+M1",
+      "ORBITAL_M1",
+      "ORBITAL_LIA_M1"
     ],
+    "measured_flux_ratio": {
+      "methods": [
+        "ORBITAL_LIA_M1"
+      ],
+      "upper_below": 1.0,
+      "partner_heavier": true
+    },
     "significance_min": 5.0,
     "parallax_over_error_min": 10.0
   },

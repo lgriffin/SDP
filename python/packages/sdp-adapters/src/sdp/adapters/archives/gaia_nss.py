@@ -73,6 +73,9 @@ MASS_COLUMNS = (
     "flag",
 )
 
+#: read only from a release whose orbits carry it (``orbit_size: semi_major_axis`` in gaia_releases.yaml)
+OPTIONAL_COLUMNS = ("semi_major_axis",)
+
 
 def ranges(parts: int = PARTS) -> list[tuple[int, int]]:
     """Closed source_id ranges that cover every id exactly once."""
@@ -95,11 +98,16 @@ def _select(r: GaiaRelease | None = None) -> str:
         + [r.select("g", c) for c in SOURCE_COLUMNS]
         + [r.select("b", c) for c in MASS_COLUMNS]
     )
+    # DR4 gives its Orbital solutions as Campbell elements: a0 is semi_major_axis and A, B, F, G are empty
+    size = "a_thiele_innes"
+    if r.orbit_size == "semi_major_axis":
+        cols.append(r.select("n", "semi_major_axis"))
+        size = "semi_major_axis"
     return (
         f"SELECT {', '.join(cols)} FROM {r.table('nss_two_body_orbit')} AS n "
         f"JOIN {r.table('gaia_source')} AS g ON g.{sid} = n.{sid} "
         f"LEFT OUTER JOIN {r.table('binary_masses')} AS b ON b.{sid} = n.{sid} "
-        f"WHERE n.{r.column('a_thiele_innes')} IS NOT NULL"
+        f"WHERE n.{r.column(size)} IS NOT NULL"
     )
 
 
@@ -117,6 +125,12 @@ def targets_query(source_ids: Sequence[int], r: GaiaRelease | None = None) -> st
     return f"{_select(r)} AND n.{r.column('source_id')} IN ({', '.join(str(s) for s in ids)})"
 
 
+def _combines(method: str | None, kind: str) -> bool:
+    """Whether a mass row combines this solution type: DR3 writes ``Orbital+M1``, DR4 ``ORBITAL_M1`` (and
+    ``ORBITAL_LIA_M1`` with the RVS orbit)."""
+    return (method or "").upper().replace("+", "_").startswith(f"{(kind or '').upper()}_")
+
+
 def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     """One row per (source_id, solution type). ``binary_masses`` holds a row per way of combining a
     star's solutions (``Orbital+M1``, ``SB2+M1``, ...), so the join repeats an orbit; the row kept is the
@@ -127,7 +141,7 @@ def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     m1 = table.column("m1").to_pylist()
     best: dict[tuple[int, str], tuple[int, int]] = {}
     for i, (sid, kind, method, mass) in enumerate(zip(ids, kinds, methods, m1, strict=True)):
-        rank = 0 if (method or "").startswith(f"{kind}+") and mass is not None else 1 if mass is not None else 2
+        rank = 0 if _combines(method, kind) and mass is not None else 1 if mass is not None else 2
         key = (sid, kind)
         if key not in best or rank < best[key][0]:
             best[key] = (rank, i)
@@ -135,13 +149,17 @@ def one_mass_per_orbit(table: pa.Table) -> pa.Table:
     return table.take(pa.array(keep, type=pa.int64()))
 
 
-def _checked(table: pa.Table, what: str) -> pa.Table:
+def _checked(table: pa.Table, what: str, r: GaiaRelease | None = None) -> pa.Table:
     if table.num_rows >= MAXREC:
         raise ValueError(f"{what}: {table.num_rows} rows reached MAXREC; ask in more parts")
-    missing = [c for c in (*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS) if c not in table.column_names]
+    required = [*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS]
+    if r is not None and r.orbit_size == "semi_major_axis":
+        required.append("semi_major_axis")  # the only size DR4's Orbital solutions carry
+    missing = [c for c in required if c not in table.column_names]
     if missing:
         raise ValueError(f"{what}: the answer lacks columns {missing}")
-    return table.select([*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS])
+    extra = [c for c in OPTIONAL_COLUMNS if c in table.column_names]
+    return table.select([*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS, *extra])
 
 
 def _with_metadata(table: pa.Table, query: str, parts: int, r: GaiaRelease | None = None) -> pa.Table:
@@ -167,7 +185,7 @@ def fetch_targets(
     what = f"Gaia {r.name.upper()} orbits of targets"
     query = targets_query(source_ids, r)
     table = run_sync(transport, sync_request(service_url or r.tap, query, MAXREC), what)
-    return _with_metadata(one_mass_per_orbit(_checked(table, what)), query, 1, r)
+    return _with_metadata(one_mass_per_orbit(_checked(table, what, r)), query, 1, r)
 
 
 def fetch_orbits(
@@ -207,14 +225,14 @@ def fetch_orbits(
     for i, (lo, hi) in enumerate(spans):
         saved = parts_dir / f"part-{i + 1:03d}-of-{parts:03d}.parquet" if parts_dir is not None else None
         if saved is not None and saved.exists():
-            table = pq.read_table(saved)
+            table = _checked(pq.read_table(saved), f"saved {saved.name}", r)
         else:
             what = f"Gaia {r.name.upper()} orbits part {i + 1}/{len(spans)}"
             if mode == "async":
                 table = run_async(transport, url, orbit_query(lo, hi, r), MAXREC, what, sleep=sleep)
             else:
                 table = run_sync(transport, sync_request(url, orbit_query(lo, hi, r), MAXREC), what)
-            table = _checked(table, f"Gaia {r.name.upper()} orbits {lo}..{hi}")
+            table = _checked(table, f"Gaia {r.name.upper()} orbits {lo}..{hi}", r)
             if saved is not None:
                 saved.parent.mkdir(parents=True, exist_ok=True)
                 tmp = saved.with_suffix(".tmp")

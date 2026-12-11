@@ -4,8 +4,8 @@ owner: stellar
 requirements:
   - id: STL-020
     pattern: ubiquitous
-    text: "The stellar module shall compute each Gaia orbit's photocentre size, astrometric mass function and dark-partner mass, and call a partner a neutron star or black hole only when Gaia found no main-sequence flux ratio for it (or put it in AMRF class III) and Gaia's lower mass bound is above the Chandrasekhar mass."
-    rationale: "Gaia's binary_masses lower bound carries the orbit's full covariance; SDP's own Kepler arithmetic is reported beside it (Gaia BH1 gives 12.8 solar masses both ways). Only Orbital+M1 combinations are judged, because Gaia documents m2_lower for them (DR3 data model, read 2026-11-04)."
+    text: "The stellar module shall compute each Gaia orbit's photocentre size, astrometric mass function and dark-partner mass, and call a partner a neutron star or black hole only when Gaia found no main-sequence flux ratio for it (or put it in AMRF class III, or, where the settings name a combination whose flux ratio Gaia measured, that ratio's upper level is below the declared bound while Gaia's lower partner mass is above the star's own) and Gaia's lower mass bound is above the Chandrasekhar mass."
+    rationale: "Gaia's binary_masses lower bound carries the orbit's full covariance; SDP's own Kepler arithmetic is reported beside it (Gaia BH1 gives 12.8 solar masses both ways). Only Orbital+M1 combinations are judged, because Gaia documents m2_lower for them (DR3 data model, read 2026-11-04). Gaia DR4 writes these ORBITAL_M1 and adds ORBITAL_LIA_M1, whose flux ratio is measured with the RVS orbit (DR4 nss_masses data model, read 2026-12-11); UC-06 amendment 1 judges those by the measured ratio, since a main-sequence partner heavier than the star would outshine it."
     verification: test
     tiers: [T1]
     status: approved

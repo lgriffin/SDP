@@ -46,7 +46,7 @@
   },
   "matches": {
     "dr2->dr3": {"table": "gaiadr3.dr2_neighbourhood", "from_column": "dr2_source_id", "to_column": "dr3_source_id", "order_by": "angular_distance"},
-    "dr3->dr4": {"identity": true, "note": "DR4's DR3 neighbourhood table, if Gaia publishes one, replaces identity on release day"}
+    "dr3->dr4": {"table": "gaiadr4.dr3_neighbourhood", "from_column": "dr3_source_id", "to_column": "source_id", "order_by": "angular_distance", "note": "DR4's DR3 neighbourhood table, published on 2 December 2026, replaces identity (confirmed 11 December 2026)"}
   },
   "questions": [
     "membership count change under the same selection",

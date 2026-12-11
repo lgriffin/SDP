@@ -193,13 +193,14 @@ class FileResult:
         return {k: v for k, v in self.__dict__.items() if v is not None}
 
 
-def parse_md5sum(text: str) -> list[BulkFile]:
-    """``<md5>  <name>`` lines; only the data files (``.csv.gz``), in name order."""
+def parse_md5sum(text: str, suffix: str = ".csv.gz") -> list[BulkFile]:
+    """``<md5>  <name>`` lines; only the data files (``.csv.gz``, or DR4's ``.parquet``), in name order. A
+    leading ``./`` (DR4's ``./data/region=NNN/sector_NNN/...``) is dropped, so a name joins its folder's URL."""
     files = []
     for line in text.splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[1].endswith(".csv.gz"):
-            files.append(BulkFile(parts[1].lstrip("*"), parts[0].lower()))
+        if len(parts) == 2 and parts[1].endswith(suffix):
+            files.append(BulkFile(parts[1].lstrip("*").removeprefix("./"), parts[0].lower()))
     return sorted(files, key=lambda f: f.name)
 
 
@@ -350,7 +351,8 @@ def parquet_columns(
 @dataclass(frozen=True)
 class Publisher:
     """Where a release's bulk files are, and how one becomes a table: ``gaia-ecsv`` (ESA's gzipped ECSV,
-    listed in ``_MD5SUM.txt``), ``2mass-psc`` (IRSA's pipe-separated files) or ``healpix-parquet``
+    listed in ``_MD5SUM.txt``), ``gaia-parquet`` (Gaia DR4's Parquet files in region/sector folders, listed
+    in ``_MD5SUM.txt``), ``2mass-psc`` (IRSA's pipe-separated files) or ``healpix-parquet``
     (IRSA's Parquet catalogues, read by byte range). Mirrors are tried in order, file by file."""
 
     format: str
@@ -361,7 +363,7 @@ class Publisher:
     file_count: int | None = None
 
     def __post_init__(self) -> None:
-        if self.format not in {"gaia-ecsv", "2mass-psc", "healpix-parquet"}:
+        if self.format not in {"gaia-ecsv", "gaia-parquet", "2mass-psc", "healpix-parquet"}:
             raise ValueError(f"unknown bulk format {self.format!r}")
         if not self.mirrors or not all(m.endswith("/") for m in self.mirrors):
             raise ValueError("a publisher has at least one mirror, each a folder ending in /")
@@ -472,9 +474,24 @@ def ecsv_to_table(
     return table.rename_columns(list(columns))
 
 
-def gaia_publisher(bulk_url: str) -> Publisher:
-    """ESA's gzipped ECSV files of one Gaia release (``bulk`` in ``gaia_releases.yaml``)."""
-    return Publisher("gaia-ecsv", (bulk_url,))
+def gaia_publisher(bulk_url: str, bulk_format: str = "ecsv") -> Publisher:
+    """ESA's files of one Gaia release (``bulk`` and ``bulk_format`` in ``gaia_releases.yaml``): gzipped
+    ECSV up to DR3, Parquet from DR4."""
+    return Publisher("gaia-parquet" if bulk_format == "parquet" else "gaia-ecsv", (bulk_url,))
+
+
+def gaia_parquet_to_table(
+    path: Path, descriptor: SourceDescriptor, columns: Sequence[str], renames: Mapping[str, str] | None = None
+) -> pa.Table:
+    """The declared columns of one of Gaia DR4's Parquet files, under SDP's names and types. The file's own
+    column names are matched without regard to case; a declared column it lacks is named in the error."""
+    theirs = {c: (renames or {}).get(c, c) for c in columns}
+    present = {n.lower(): n for n in pq.ParquetFile(path).schema_arrow.names}
+    missing = [theirs[c] for c in columns if theirs[c].lower() not in present]
+    if missing:
+        raise ValueError(f"{path.name} has no column {missing} (gaia_releases.yaml maps or drops them)")
+    table = pq.read_table(path, columns=[present[theirs[c].lower()] for c in columns])
+    return typed(table.rename_columns(list(columns)), descriptor, columns)
 
 
 @dataclass
@@ -501,7 +518,7 @@ class BulkSweep:
     def __post_init__(self) -> None:
         if self.publisher is None:
             self.publisher = Publisher("gaia-ecsv", (self.base_url,))
-        if self.subset is not None and self.publisher.format != "gaia-ecsv":
+        if self.subset is not None and self.publisher.format not in ("gaia-ecsv", "gaia-parquet"):
             raise ValueError("only the Gaia files have subsets")
         if self.subset is not None:
             self.descriptor = self.subset.descriptor(self.descriptor)
@@ -549,7 +566,11 @@ class BulkSweep:
             text = self._get(MD5SUM)
             self.store.put(text, "text/plain", logical_path=f"{self.prefix}/{MD5SUM}")
             return parse_md5sum(text.decode("utf-8"))
-        if publisher.format == "2mass-psc":
+        if publisher.format == "gaia-parquet":
+            text = self._get(MD5SUM)
+            self.store.put(text, "text/plain", logical_path=f"{self.prefix}/{MD5SUM}")
+            files = parse_md5sum(text.decode("utf-8"), ".parquet")
+        elif publisher.format == "2mass-psc":
             files = parse_twomass_index(self._get("").decode("utf-8", "replace"))
         else:
             files = parse_parquet_listing(
@@ -714,6 +735,9 @@ class BulkSweep:
                 if self._publisher.format == "2mass-psc":
                     table = twomass_psc_to_table(download, self.descriptor, self.columns)
                     return typed(table, self.descriptor, self.columns), size, url, "gzip-crc"
+                if self._publisher.format == "gaia-parquet":
+                    table = gaia_parquet_to_table(download, self.descriptor, self.columns, self.renames)
+                    return table, size, url, "md5"
                 return ecsv_to_table(download, self.descriptor, self.columns, self.renames), size, url, "md5"
             except (OSError, EOFError, pa.ArrowInvalid) as exc:  # a bad copy on one mirror: try the next
                 failures.append(f"{url}: {exc}")

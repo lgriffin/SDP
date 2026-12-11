@@ -67,9 +67,12 @@ function Retried([string]$What, [scriptblock]$Call) {
     return $false
 }
 $failed = @()
+$bh1Failed = $false
 
 Write-Host "`n=== check DR4's names against the archive : $(Get-Date -Format HH:mm:ss) ==="
-if ((Sdp archive gaia-check --release dr4) -ne 0) {
+# the bulk folder's file list is asked for only when this run copies it: Part A and the orbits use TAP alone
+$bulkCheck = if ((Want "copy") -and -not $SkipCopy) { "--bulk" } else { "--no-bulk" }
+if ((Sdp archive gaia-check --release dr4 $bulkCheck) -ne 0) {
     Write-Host "STOP: some DR4 table or column names are wrong, or the archive did not answer (listed above)."
     Write-Host "Nothing was fetched. The names live in python\packages\sdp-adapters\src\sdp\adapters\archives\gaia_releases.yaml;"
     Write-Host "see docs\dr4-release-day.md."
@@ -85,7 +88,7 @@ if (Want "delta") {
 if (Want "orbits") {
     if (-not (Retried "Part B: fetch every DR4 orbit" { Sdp companions fetch --release dr4 })) { $failed += "orbits" }
     Write-Host "`n=== Part B: the UC-06 field list, Gaia BH1 check : $(Get-Date -Format HH:mm:ss) ==="
-    if ((Sdp companions field --protocol uc06) -ne 0) { $failed += "field (Gaia BH1)" }
+    if ((Sdp companions field --protocol uc06) -ne 0) { $failed += "field (Gaia BH1)"; $bh1Failed = $true }
 }
 
 if ((Want "copy") -and -not $SkipCopy) {
@@ -96,7 +99,11 @@ if ((Want "copy") -and -not $SkipCopy) {
     }
 }
 
-if ((Want "screen") -and -not $SkipCopy) {
+if ((Want "screen") -and -not $SkipCopy -and $bh1Failed) {
+    # a screen whose known answer failed gives no counted verdict (docs\dr4-release-day.md, "What the live check found")
+    Write-Host "`nPart B screen skipped: the Gaia BH1 check failed under UC-06's frozen settings. It waits for the"
+    Write-Host "dated amendment to uc06-prereg-v1 (DR4 renamed the mass methods and dropped AMRFClassIII)."
+} elseif ((Want "screen") -and -not $SkipCopy) {
     $grid = Join-Path $Data "isochrones\mist-v1.2-gaia.parquet"
     if (-not (Test-Path -LiteralPath $grid)) {
         Write-Host "`n=== the MIST isochrone grid the screen needs (about 116 MB) : $(Get-Date -Format HH:mm:ss) ==="

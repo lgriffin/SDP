@@ -65,8 +65,12 @@ Array = NDArray[np.float64]
 UC06_FILE = "uc06.json"
 #: The hash of frozen_part() of uc06.json as Leigh accepted it (17 November 2026; dark partners decide since 18
 #: November, after the DR3 dry run). It may change only before
-#: the lock (git tag uc06-prereg-v1, by 24 November 2026); after that, never.
-UC06_FROZEN_SHA256 = "a0b6bcd2fd342aca77915e93ca69f75b6ee8c51f2a260ef16b01f89ba0a79aa0"
+#: the lock (git tag uc06-prereg-v1, by 24 November 2026); after that, only by a dated, labelled amendment.
+UC06_V1_FROZEN_SHA256 = "a0b6bcd2fd342aca77915e93ca69f75b6ee8c51f2a260ef16b01f89ba0a79aa0"
+#: The hash after amendment 1 (11 December 2026): DR4's names for the orbit settings and its measured flux
+#: ratio (docs/protocols/uc06-gaia-dr4-clusters.md, "Amendment 1"). Only ``orbits`` changed; the screen
+#: accepts this hash, and a test shows that putting v1's orbit settings back gives v1's hash.
+UC06_FROZEN_SHA256 = "c3ba98aca3b1d75131ff44b964228819bcc7da5f41574f2bfb3206100b02794a"
 #: The SHA-256 of the cluster list (each cluster's DR3 seed ids) of the DR3 dry run, 18 November 2026. A UC-06
 #: run on any other list gives no verdict.
 UC06_CLUSTER_LIST_SHA256 = "4e4eb5f32a30e3a633d168a096f61aa5f15f7a02d4e20cb3ec217ec55986ccbd"
@@ -173,6 +177,9 @@ def companion_masses(
     gaia_low = _col(orbits, "m2_lower", n)
 
     a0 = photocentre_semimajor_mas(a, b, f, g)
+    if "semi_major_axis" in orbits:
+        # DR4's Orbital solutions give a0 itself (Campbell elements) and leave A, B, F, G empty
+        a0 = np.where(np.isfinite(a0), a0, np.asarray(orbits["semi_major_axis"], dtype=float))
     with np.errstate(divide="ignore", invalid="ignore"):
         fm = mass_function_msun(a0, plx, period)
     m2 = companion_mass(fm, m1)
@@ -188,12 +195,28 @@ def companion_masses(
     return {"a0_mas": a0, "mass_function_msun": fm, "m2_msun": m2, "m2_lower_msun": np.asarray(low, dtype=float)}
 
 
-def is_dark(orbits: Mapping[str, Any]) -> NDArray[np.bool_]:
-    """Gaia found no flux ratio that fits two main-sequence stars, or put the orbit in AMRF class III."""
+def is_dark(orbits: Mapping[str, Any], settings: Mapping[str, Any] | None = None) -> NDArray[np.bool_]:
+    """Gaia found no flux ratio that fits two main-sequence stars, or put the orbit in AMRF class III.
+
+    With ``orbits.measured_flux_ratio`` in the settings (UC-06 amendment 1, Gaia DR4): for the listed
+    combination methods Gaia measured the flux ratio instead of testing main-sequence ones, so the partner
+    is dark when that ratio's upper level is below ``upper_below`` while (with ``partner_heavier``) its
+    lower mass bound is above the star's own mass: a main-sequence partner heavier than the star would be
+    the brighter of the two."""
     n = len(np.asarray(orbits["source_id"]))
     upper = _col(orbits, "fluxratio_upper", n)
     flag = np.asarray(orbits.get("flag", np.full(n, "")), dtype=object)
     out: NDArray[np.bool_] = (np.isfinite(upper) & (upper == 0.0)) | (flag == "AMRFClassIII")
+    measured = (settings or {}).get("orbits", {}).get("measured_flux_ratio")
+    if measured:
+        method = np.asarray(orbits.get("combination_method", np.full(n, "")), dtype=object)
+        chosen = np.isin(method, list(measured["methods"]))
+        dark = np.isfinite(upper) & (upper < float(measured["upper_below"]))
+        if measured.get("partner_heavier"):
+            with np.errstate(invalid="ignore"):
+                dark &= _col(orbits, "m2_lower", n) > _col(orbits, "m1", n)
+        # a measured flux ratio replaces the main-sequence test for these methods, not adds to it
+        out = np.where(chosen, dark, out)
     return out
 
 
@@ -246,7 +269,7 @@ def judge(
     masses = companion_masses(orbits, settings, parallax_mas, parallax_error_mas)
     # the parallax-quality gate holds at a cluster's distance too, so members and field pass the same cut
     usable = usable_orbits(orbits, settings)
-    return masses, verdicts(masses["m2_lower_msun"], is_dark(orbits), usable, settings)
+    return masses, verdicts(masses["m2_lower_msun"], is_dark(orbits, settings), usable, settings)
 
 
 # --- the field: wobble baseline and rates ---------------------------------------------------------
