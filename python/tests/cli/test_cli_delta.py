@@ -194,6 +194,29 @@ def test_a_cone_fetched_with_other_settings_is_fetched_again_and_never_compared(
 
 
 @pytest.mark.req("STL-032")
+def test_missing_only_leaves_a_kept_cone_alone_and_a_missing_member_list_costs_no_cluster(
+    fakes: dict[str, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdp.adapters.archives.transport import TransportError
+
+    fetch = ["delta", "fetch", "--release", "dr3", "--cluster", "NGC_2682", "--out", str(tmp_path)]
+    assert runner.invoke(cli.app, fetch).exit_code == 0
+    before = (tmp_path / "dr3" / "NGC_2682.parquet").read_bytes()
+    changed = d.load_settings()
+    monkeypatch.setattr(d, "load_settings", lambda: {**changed, "selection": {**changed["selection"], "g_max": 17.0}})
+    (tmp_path / "hr23-members" / "NGC_2682.json").unlink()
+
+    def down(v: object, name: str) -> list[int]:
+        raise TransportError("VizieR HTTP 503")
+
+    monkeypatch.setattr(gaia_delta, "hr23_members", down)
+    result = runner.invoke(cli.app, [*fetch, "--missing-only"])
+    assert result.exit_code == 0, result.output
+    assert len(fakes["cone"]) == 1 and (tmp_path / "dr3" / "NGC_2682.parquet").read_bytes() == before
+    assert not (tmp_path / "hr23-members" / "NGC_2682.json").exists()
+
+
+@pytest.mark.req("STL-032")
 def test_a_cone_cut_short_by_an_interrupted_write_is_fetched_again(fakes: dict[str, list[str]], tmp_path: Path) -> None:
     (tmp_path / "dr2").mkdir()
     (tmp_path / "dr2" / "NGC_2682.parquet").write_bytes(b"PAR1 half a file")

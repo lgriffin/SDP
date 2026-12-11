@@ -103,8 +103,10 @@ def run_async(
         if phase == "COMPLETED":
             break
         if phase in ("ERROR", "ABORTED"):
-            detail = transport.send(HttpRequest("GET", f"{job}/error"))
-            text = detail.body.decode("utf-8", "replace").strip() if detail.status == 200 else ""
+            text = ""
+            with contextlib.suppress(TransportError):  # the phase is known; the reason is a courtesy
+                detail = transport.send(HttpRequest("GET", f"{job}/error"))
+                text = detail.body.decode("utf-8", "replace").strip() if detail.status == 200 else ""
             # an ERROR is the service refusing the query (as a 400 would); an abort may be the service shedding load
             _delete(transport, job)
             raise TransportError(

@@ -14,13 +14,16 @@ Everything goes through a Transport, so tests replay without the network (ADR-01
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, Literal
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from sdp.adapters.archives import votable
 from sdp.adapters.archives.benchmarks import VIZIER_MIRRORS
@@ -182,19 +185,34 @@ def tiled_cone(
     what: str,
     service_url: str = GAIA_TAP,
     sleep: Callable[[float], None] = time.sleep,
+    keep: Path | None = None,
 ) -> pa.Table:
     """A cone fetched as overlapping tiles (one async job each; ``build`` gives a tile's query), put back
     together with each star once. A tile the archive stops (ABORTED: its time limit) is asked for again as
-    tiles of half its radius, down to TILE_MIN_RADIUS_DEG."""
+    tiles of half its radius, down to TILE_MIN_RADIUS_DEG. With ``keep``, each finished tile is saved there
+    under a name drawn from its service and query, so a run that fails late asks again only for what it lacks;
+    the caller removes the folder once the whole cone is kept."""
     parts: list[pa.Table] = []
     todo = list(tile_list)
     done = 0
     while todo:
         t_ = todo.pop(0)
+        query = build(t_)
+        saved = None
+        if keep is not None:
+            saved = keep / (hashlib.sha256(f"{service_url}\n{query}".encode()).hexdigest()[:24] + ".parquet")
+            if saved.exists():
+                parts.append(pq.read_table(saved))
+                done += 1
+                continue
         try:
-            parts.append(
-                cone(transport, build(t_), f"{what} tile {done + 1}/{done + 1 + len(todo)}", service_url, sleep=sleep)
-            )
+            part = cone(transport, query, f"{what} tile {done + 1}/{done + 1 + len(todo)}", service_url, sleep=sleep)
+            if saved is not None:
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                tmp = saved.with_suffix(".tmp")
+                pq.write_table(part, tmp)
+                tmp.replace(saved)
+            parts.append(part)
             done += 1
         except TransportError as exc:
             half = t_[2] / 2.0
@@ -203,12 +221,12 @@ def tiled_cone(
             todo[:0] = tiles(t_[0], t_[1], t_[2], half, half * TILE_SPACING_DEG / TILE_RADIUS_DEG)
     table = pa.concat_tables(parts, promote_options="permissive")
     seen: set[int] = set()
-    keep = []
+    first: list[int] = []
     for i, sid in enumerate(table.column("source_id").to_pylist()):
         if sid not in seen:
             seen.add(sid)
-            keep.append(i)
-    return table.take(pa.array(keep, type=pa.int64()))
+            first.append(i)
+    return table.take(pa.array(first, type=pa.int64()))
 
 
 def cone(

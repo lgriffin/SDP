@@ -165,11 +165,16 @@ def delta_fetch(
     release: Annotated[str, typer.Option(help="The Gaia release: dr2, dr3 or dr4")] = "dr3",
     cluster: Annotated[list[str] | None, typer.Option(help="Only this seed cluster (HR23 name); repeatable")] = None,
     out: Annotated[Path | None, typer.Option(help="Folder (default <SDP data>/delta)")] = None,
+    missing_only: Annotated[
+        bool, typer.Option("--missing-only", help="Fetch only cones never kept; leave a kept cone as it is")
+    ] = False,
 ) -> None:
     """Each seed cluster's stars in one release (a cone of its tidal radius), kept as Parquet; a cone
     already fetched with the current settings is skipped, and one fetched with other settings is fetched
-    again. For DR3 HR23's own member lists are kept too, for the sanity check. A cluster the archives
-    fail on is named and the command exits 1; running it again fetches only what is missing."""
+    again (with --missing-only it is left alone and named; compare then skips it). For DR3 HR23's own
+    member lists are kept too, for the sanity check; a list VizieR cannot give is named and left for the
+    next run. A cluster the Gaia archive fails on is named and the command exits 1; running it again
+    fetches only what is missing."""
     from sdp_stellar import dr4_delta as d
 
     settings = d.load_settings()
@@ -182,7 +187,7 @@ def delta_fetch(
     failed = [n for n in names if n not in seeds]
     for name in (n for n in names if n in seeds):
         try:
-            _fetch_one(t, settings, release, d.Cluster.from_row(seeds[name]), name, base)
+            _fetch_one(t, settings, release, d.Cluster.from_row(seeds[name]), name, base, missing_only)
         except ARCHIVE_FAILURES as exc:
             _say(f"{release} {name}: not fetched ({exc})")
             failed.append(name)
@@ -191,14 +196,21 @@ def delta_fetch(
         raise typer.Exit(1)
 
 
-def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, name: str, base: Path) -> None:
+def _fetch_one(
+    t: Transport, settings: Mapping[str, Any], release: str, c: Any, name: str, base: Path, missing_only: bool = False
+) -> None:
+    import shutil
+
     import pyarrow.parquet as pq
 
     from sdp.adapters.archives import gaia_delta
 
     target = base / release / f"{name}.parquet"
     query = _cone_query(settings, release, c)
-    if _kept_query(target) != query:
+    kept = _kept_query(target)
+    if missing_only and kept is not None and kept != query:
+        _say(f"{release} {name}: the kept cone was fetched with other settings; left as it is (--missing-only)")
+    elif kept != query:
         if target.exists():
             _say(f"{release} {name}: the kept cone was fetched with other settings, so it is fetched again")
         tiles = gaia_delta.tiles(c.ra, c.dec, c.rt)
@@ -212,6 +224,7 @@ def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, 
                 lambda t_: _cone_query(settings, release, c, t_),
                 f"{release} {name}",
                 gaia(release).tap,
+                keep=base / release / ".tiles" / name,
             )
         else:
             stars = gaia_delta.cone(gaia_transport(), query, f"{release} {name}", gaia(release).tap)
@@ -222,10 +235,15 @@ def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, 
             tmp,
         )
         tmp.replace(target)  # a cone is either whole or absent, so an interrupted write is fetched again
+        shutil.rmtree(base / release / ".tiles" / name, ignore_errors=True)
         _say(f"{release} {name}: {stars.num_rows:,} stars")
     members = base / "hr23-members" / f"{name}.json"
     if release == "dr3" and not members.exists():
-        _write_json(members, gaia_delta.hr23_members(gaia_delta.vizier(t), name))
+        try:
+            _write_json(members, gaia_delta.hr23_members(gaia_delta.vizier(t), name))
+        except ARCHIVE_FAILURES as exc:
+            # only the sanity check needs it: compare names the cluster as unchecked, and a later fetch tries again
+            _say(f"{release} {name}: HR23 member list not fetched ({exc}); compare will name it unchecked")
 
 
 def _matches(

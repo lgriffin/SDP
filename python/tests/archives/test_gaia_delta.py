@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pyarrow as pa
 import pytest
 from tests.archives.vo_fakes import AsyncTapService, PrimedService
@@ -135,6 +137,24 @@ def test_a_job_whose_phase_the_service_stops_answering_is_deleted_not_left_behin
     assert all(job.get("deleted") for job in service.jobs.values())
 
 
+@pytest.mark.req("DSI-026")
+def test_an_aborted_job_is_named_aborted_even_when_its_error_page_cannot_be_read() -> None:
+    from sdp.adapters.archives.transport import HttpRequest, HttpResponse, TransportError
+
+    class Aborting(AsyncTapService):
+        def send(self, request: HttpRequest) -> HttpResponse:
+            if request.method == "GET" and request.url.endswith("/phase"):
+                return HttpResponse(200, b"ABORTED")
+            if request.method == "GET" and request.url.endswith("/error"):
+                raise TransportError("Remote end closed connection without response")
+            return super().send(request)
+
+    service = Aborting(g.GAIA_TAP)
+    service.prime("Q", g.MAXREC, {"source_id": [1]})
+    with pytest.raises(TransportError, match="ended ABORTED"):
+        g.cone(service, "Q", "dr4 NGC_6475", sleep=service.sleep)
+
+
 @pytest.mark.req("STL-032")
 def test_a_wide_cone_is_covered_by_small_tiles_and_a_narrow_one_is_one_query() -> None:
     """Gaia's archive stops an anonymous job after 60 s; NGC 6475's 2.5-degree DR4 cone did (2026-12-11)."""
@@ -154,7 +174,11 @@ def test_a_wide_cone_is_covered_by_small_tiles_and_a_narrow_one_is_one_query() -
             z = 1 - rng.random() * (1 - math.cos(math.radians(r)))
             th = rng.random() * 2 * math.pi
             x, y = math.sqrt(1 - z * z) * math.cos(th), math.sqrt(1 - z * z) * math.sin(th)
-            p = tuple(z * c[i] + x * east[i] + y * north[i] for i in range(3))
+            p = (
+                z * c[0] + x * east[0] + y * north[0],
+                z * c[1] + x * east[1] + y * north[1],
+                z * c[2] + x * east[2] + y * north[2],
+            )
             assert min(g._sep(p, g._unit(t[0], t[1])) for t in ts) < g.TILE_RADIUS_DEG
 
 
@@ -189,3 +213,28 @@ def test_tiles_are_put_back_together_with_each_star_once_and_a_stopped_tile_is_s
     monkeypatch.setattr(g, "cone", lambda *a, **k: (_ for _ in ()).throw(TransportError("HTTP 500")))
     with pytest.raises(TransportError, match="500"):
         g.tiled_cone(None, [(10.0, 0.0, 0.5)], lambda t: "x", "test")  # type: ignore[arg-type]
+
+
+@pytest.mark.req("STL-032")
+def test_finished_tiles_are_kept_so_a_retry_asks_only_for_the_rest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sdp.adapters.archives.transport import TransportError
+
+    asked: list[str] = []
+    fail = {"b"}
+
+    def cone(t: object, q: str, what: str, *a: object, **k: object) -> pa.Table:
+        asked.append(q)
+        if q in fail:
+            raise TransportError("HTTP 500")
+        return pa.table({"source_id": [ord(q)], "ra": [0.0]})
+
+    monkeypatch.setattr(g, "cone", cone)
+    tile_list = [(10.0, 0.0, 0.5), (11.0, 0.0, 0.5)]
+    build = {10.0: "a", 11.0: "b"}
+    with pytest.raises(TransportError):
+        g.tiled_cone(None, tile_list, lambda t: build[t[0]], "test", keep=tmp_path)  # type: ignore[arg-type]
+    fail.clear()
+    table = g.tiled_cone(None, tile_list, lambda t: build[t[0]], "test", keep=tmp_path)  # type: ignore[arg-type]
+    assert asked == ["a", "b", "b"] and sorted(table.column("source_id").to_pylist()) == [97, 98]

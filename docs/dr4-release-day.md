@@ -85,10 +85,14 @@ the field, the crowding and the members from the DR4 copy. Both copies must be c
 | DR3 -> DR4 star match by identity | `gaiadr4.dr3_neighbourhood` | `dr4_delta.json` `matches` (outside the frozen hash) |
 
 **Wide cones (11 December 2026).** Gaia's archive stops an anonymous job after 60 seconds. NGC_3532 and
-NGC_6475 failed that way on the first DR4 run. A cone wider than 0.75 degrees is now asked for as
-overlapping 0.75-degree tiles, each inside the cone, and put back together with each star once. The kept
-cone still carries the whole cone's query. Melotte_20 and Collinder_261 were fetched in DR4 but had no DR3
-cone on the PC, so the run script now also fetches any missing DR3 cone before the comparison.
+NGC_6475 failed that way on the first DR4 run. A cone wider than 0.5 degrees is now asked for as
+overlapping tiles of 0.5-degree radius. Each tile's query is the whole cone's query plus the tile's circle,
+so it returns only the part of the cone inside the tile. A tile the archive still stops is split into tiles
+of half its radius, down to 0.125 degrees. The tiles are put back together with each star once, and the
+kept cone carries the whole cone's query. Finished tiles are saved under `<release>\.tiles\<cluster>`
+until the cone is whole, so a retry asks only for the tiles it lacks. Melotte_20 and Collinder_261 were
+fetched in DR4 but had no DR3 cone on the PC, so the run script now also fetches any missing DR3 cone
+before the comparison, with `--missing-only` so that a kept DR3 cone is never replaced.
 
 The run script asks for the bulk file list only when it copies the files, so `-Step delta` and
 `-Step orbits` need the archive's TAP service alone.
