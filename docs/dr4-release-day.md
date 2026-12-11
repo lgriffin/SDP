@@ -84,6 +84,12 @@ the field, the crowding and the members from the DR4 copy. Both copies must be c
 | bulk files: flat `gdr4/gaia_source/*.csv.gz` (guessed) | `gdr4/GaiaSource/data/region=NNN/sector_NNN/GaiaSource_*.parquet`, 2,813 files in `_MD5SUM.txt` (seen from the PC) | `bulk_format: parquet`: each file is downloaded, MD5-checked and its declared columns read |
 | DR3 -> DR4 star match by identity | `gaiadr4.dr3_neighbourhood` | `dr4_delta.json` `matches` (outside the frozen hash) |
 
+**Wide cones (11 December 2026).** Gaia's archive stops an anonymous job after 60 seconds. NGC_3532 and
+NGC_6475 failed that way on the first DR4 run. A cone wider than 0.75 degrees is now asked for as
+overlapping 0.75-degree tiles, each inside the cone, and put back together with each star once. The kept
+cone still carries the whole cone's query. Melotte_20 and Collinder_261 were fetched in DR4 but had no DR3
+cone on the PC, so the run script now also fetches any missing DR3 cone before the comparison.
+
 The run script asks for the bulk file list only when it copies the files, so `-Step delta` and
 `-Step orbits` need the archive's TAP service alone.
 

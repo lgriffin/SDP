@@ -137,8 +137,10 @@ def _clusters(settings: Mapping[str, Any], only: Sequence[str]) -> list[str]:
     return [n for n in names if not only or n in only]
 
 
-def _cone_query(settings: Mapping[str, Any], release: str, c: Any) -> str:
-    """The query for one cluster's cone in one release, from the current settings."""
+def _cone_query(
+    settings: Mapping[str, Any], release: str, c: Any, tile: tuple[float, float, float] | None = None
+) -> str:
+    """The query for one cluster's cone in one release, from the current settings (or for one tile of it)."""
     from sdp.adapters.archives import gaia_delta
     from sdp_stellar import dr4_delta as d
 
@@ -154,6 +156,7 @@ def _cone_query(settings: Mapping[str, Any], release: str, c: Any) -> str:
         hi,
         float(settings["selection"]["g_max"]),
         r.columns,
+        tile,
     )
 
 
@@ -198,7 +201,20 @@ def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, 
     if _kept_query(target) != query:
         if target.exists():
             _say(f"{release} {name}: the kept cone was fetched with other settings, so it is fetched again")
-        stars = gaia_delta.cone(gaia_transport(), query, f"{release} {name}", gaia(release).tap)
+        tiles = gaia_delta.tiles(c.ra, c.dec, c.rt)
+        if tiles:
+            # a wide cone as small tiles, each one job: the archive stops a job after 60 seconds. The kept
+            # cone carries the whole cone's query, so it is the same cone however it was fetched.
+            _say(f"{release} {name}: {len(tiles)} tiles of {gaia_delta.TILE_RADIUS_DEG} degrees")
+            stars = gaia_delta.tiled_cone(
+                gaia_transport(),
+                tiles,
+                lambda t_: _cone_query(settings, release, c, t_),
+                f"{release} {name}",
+                gaia(release).tap,
+            )
+        else:
+            stars = gaia_delta.cone(gaia_transport(), query, f"{release} {name}", gaia(release).tap)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".parquet.tmp")
         pq.write_table(
@@ -269,6 +285,8 @@ def delta_compare(
         a_path, b_path = base / earlier / f"{name}.parquet", base / later / f"{name}.parquet"
         if not (a_path.exists() and b_path.exists()):
             skipped.append(name)
+            absent = [r for r, p in ((earlier, a_path), (later, b_path)) if not p.exists()]
+            _say(f"{name}: not compared, no {' or '.join(absent)} cone (run `sdp delta fetch --release {absent[0]}`)")
             continue
         c = d.Cluster.from_row(seeds[name])
         (a, a_query), (b, b_query) = _stars(a_path), _stars(b_path)

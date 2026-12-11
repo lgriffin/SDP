@@ -80,6 +80,8 @@ if ((Sdp archive gaia-check --release dr4 $bulkCheck) -ne 0) {
 }
 
 if (Want "delta") {
+    # the DR3 side too: a DR3 cone that was never kept (Melotte_20, Collinder_261 on 11 December) is fetched now
+    if (-not (Retried "Part A: fetch any missing DR3 cones" { Sdp delta fetch --release dr3 })) { $failed += "delta fetch dr3" }
     if (-not (Retried "Part A: fetch the DR4 cones" { Sdp delta fetch --release dr4 })) { $failed += "delta fetch" }
     Write-Host "`n=== Part A: compare DR3 to DR4 : $(Get-Date -Format HH:mm:ss) ==="
     if ((Sdp delta compare --from dr3 --to dr4) -ne 0) { $failed += "delta compare" }
