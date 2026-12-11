@@ -38,7 +38,7 @@ releases:
   dr4:
     label: "gaia:DR4"
     # Released 2 December 2026. Names checked against the live archive's TAP_SCHEMA on 11 December 2026
-    # (`sdp archive gaia-check --release dr4`). The bulk folder is checked again on the PC before the copy.
+    # (`sdp archive gaia-check --release dr4`). The bulk folder (unreachable from the cloud sandbox) is checked on the PC before the copy.
     confirmed: true
     confirmed_on: "2026-12-11"
     tap: https://gea.esac.esa.int/tap-server/tap
@@ -50,7 +50,10 @@ releases:
       binary_masses: gaiadr4.nss_masses
       # the DR3 -> DR4 star match the delta uses (dr4_delta.json "matches")
       dr3_neighbourhood: gaiadr4.dr3_neighbourhood
-    bulk: https://cdn.gea.esac.esa.int/Gaia/gdr4/gaia_source/
+    # DR4's gaia_source files are Parquet in region/sector folders (2,813 files listed in _MD5SUM.txt,
+    # checked from Leigh's PC on 11 December 2026), not DR3's flat gzipped ECSV
+    bulk: https://cdn.gea.esac.esa.int/Gaia/gdr4/GaiaSource/
+    bulk_format: parquet
     # SDP's column name -> the release's own, only where they differ
     columns:
       nss_solution_type: solution_type

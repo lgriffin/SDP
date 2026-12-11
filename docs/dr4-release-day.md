@@ -81,7 +81,11 @@ the field, the crowding and the members from the DR4 copy. Both copies must be c
 | `astrometric_params_solved` | `astrometric_params` | column mapping; DR4 adds the values 2015 and 2079 |
 | `duplicated_source`, `rv_template_teff` | gone | `dropped`: left out of DR4's source, bulk copy and check |
 | Thiele-Innes A, B, F, G for `Orbital` | empty; `semi_major_axis` (a0) given instead | `orbit_size: semi_major_axis`: the fetch keeps a0 and the mass function uses it |
+| bulk files: flat `gdr4/gaia_source/*.csv.gz` (guessed) | `gdr4/GaiaSource/data/region=NNN/sector_NNN/GaiaSource_*.parquet`, 2,813 files in `_MD5SUM.txt` (seen from the PC) | `bulk_format: parquet`: each file is downloaded, MD5-checked and its declared columns read |
 | DR3 -> DR4 star match by identity | `gaiadr4.dr3_neighbourhood` | `dr4_delta.json` `matches` (outside the frozen hash) |
+
+The run script asks for the bulk file list only when it copies the files, so `-Step delta` and
+`-Step orbits` need the archive's TAP service alone.
 
 Gaia BH1 keeps its DR3 source_id (4373465352415301632) in DR4: no amendment is needed for it.
 
@@ -90,5 +94,5 @@ Gaia BH1 keeps its DR3 source_id (4373465352415301632) in DR4: no amendment is n
 combination method `Orbital+M1`, which DR4 writes as `ORBITAL_M1` (and `ORBITAL_LIA_M1` when the RVS orbit
 was combined too; BH1 has only that one). DR4's mass flags no longer include `AMRFClassIII`, and BH1's
 `fluxratio_upper` is 0.038, not 0. Under the frozen settings Part B would use no orbit and BH1 would fail
-its check, so Part B waits for a dated, labelled amendment to `uc06-prereg-v1`. Part A (the delta) is not
-affected.
+its check. Amendment 1 to UC-06 ([protocol](protocols/uc06-gaia-dr4-clusters.md#amendment-1-gaia-dr4s-binary-mass-vocabulary-11-december-2026))
+adds DR4's spellings and a rule for its measured flux ratios. Part A (the delta) is not affected.

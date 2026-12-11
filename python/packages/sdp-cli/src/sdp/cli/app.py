@@ -1706,7 +1706,7 @@ def archive_bulk(
         if r.bulk is None:
             raise DomainError(f"Gaia {release} has no bulk folder in gaia_releases.yaml")
         descriptor = gaia_source(release).descriptor
-        publisher = gaia_publisher(r.bulk)
+        publisher = gaia_publisher(r.bulk, r.bulk_format)
         renames = dict(r.columns)
         dropped = r.dropped
     if base_url is not None:

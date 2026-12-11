@@ -33,7 +33,7 @@ def test_the_packaged_file_names_dr2_dr3_and_dr4_as_confirmed_on_release_day() -
     assert releases["dr3"].confirmed and releases["dr3"].table("gaia_source") == "gaiadr3.gaia_source"
     dr4 = releases["dr4"]
     assert dr4.label == "gaia:DR4" and dr4.confirmed and dr4.confirmed_on == "2026-12-11"
-    assert dr4.bulk is not None and dr4.bulk.endswith("/gdr4/gaia_source/")
+    assert dr4.bulk is not None and dr4.bulk.endswith("/gdr4/GaiaSource/") and dr4.bulk_format == "parquet"
     # checked against the live archive's TAP_SCHEMA on 2026-12-11
     assert dr4.table("binary_masses") == "gaiadr4.nss_masses"
     assert dr4.column("nss_solution_type") == "solution_type" and dr4.column("goodness_of_fit") == "gof"
@@ -113,7 +113,7 @@ def test_a_dr4_orbit_fetch_names_dr4s_tables_renamed_columns_and_label() -> None
 
 @pytest.mark.req("DSI-028")
 def test_the_check_names_every_missing_table_and_column_and_counts_the_bulk_files() -> None:
-    dr4 = gr.load_releases()["dr4"]
+    dr4 = replace(gr.load_releases()["dr4"], bulk_format="ecsv")
     service = PrimedService()
 
     def columns_query(table: str) -> HttpRequest:
@@ -192,3 +192,49 @@ def test_saved_orbit_parts_of_another_release_are_never_mixed_in(tmp_path: Path)
     (parts / "release.txt").write_text("gaia:DR3\n", "utf-8")
     with pytest.raises(ValueError, match="holds parts of gaia:DR3, not gaia:DR4"):
         nss.fetch_orbits(PrimedService(), parts=1, parts_dir=parts, release=dr4)
+
+
+@pytest.mark.req("DSI-027")
+@pytest.mark.tier("T3")
+def test_a_dr4_bulk_copy_reads_parquet_files_in_region_folders_under_sdps_names(tmp_path: Path) -> None:
+    """DR4's files (checked from Leigh's PC, 2026-12-11): Parquet, listed in _MD5SUM.txt as
+    ./data/region=NNN/sector_NNN/GaiaSource_*.parquet, with DR4's own column names."""
+    import pyarrow as pa
+
+    dr4r = gr.load_releases()["dr4"]
+    dr4 = gr.gaia_source("dr4").descriptor
+    cols = {
+        dr4r.column(c).upper() if c == "ra" else dr4r.column(c): [0.5, 0.25] for c in dr4.column_names()
+    }  # one name in another case: matched without regard to case
+    cols["source_id"] = [7, 8]
+    cols[dr4r.column("astrometric_params_solved")] = [31, 2015]
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.table(cols), sink)
+    data = sink.getvalue().to_pybytes()
+    name = "data/region=001/sector_001/GaiaSource_000001-000002.parquet"
+    folder = tmp_path / "GaiaSource"
+    (folder / "data" / "region=001" / "sector_001").mkdir(parents=True)
+    (folder / name).write_bytes(data)
+    md5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    (folder / "_MD5SUM.txt").write_text(f"{md5}  ./{name}\n{'0' * 32}  ./README.txt\n")
+    sweep = BulkSweep(
+        store=NasArtifactStore(tmp_path / "store"),
+        descriptor=dr4,
+        work_dir=tmp_path / "downloads",
+        columns=dr4.column_names(),
+        publisher=gaia_publisher(folder.as_uri() + "/", dr4r.bulk_format),
+        renames=dict(dr4r.columns),
+    )
+    files = sweep.files()
+    assert [f.name for f in files] == [name]
+    results = sweep.run(files)
+    assert [r.status for r in results] == ["stored"], [r.error for r in results]
+    store = sweep.store
+    artifact = store.resolve(sweep.parquet_path(files[0]))
+    assert artifact is not None
+    stored = pq.read_table(io.BytesIO(store.get(artifact)))
+    assert stored.column("astrometric_params_solved").to_pylist() == [31, 2015], "kept under SDP's name"
+    assert "duplicated_source" not in stored.column_names
+    listing = folder / "_MD5SUM.txt"
+    service = PrimedService()
+    assert gr.check_release(dr4r, service, {}, lambda url: listing.read_bytes()).bulk_files == 1

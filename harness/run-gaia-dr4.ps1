@@ -70,7 +70,9 @@ $failed = @()
 $bh1Failed = $false
 
 Write-Host "`n=== check DR4's names against the archive : $(Get-Date -Format HH:mm:ss) ==="
-if ((Sdp archive gaia-check --release dr4) -ne 0) {
+# the bulk folder's file list is asked for only when this run copies it: Part A and the orbits use TAP alone
+$bulkCheck = if ((Want "copy") -and -not $SkipCopy) { "--bulk" } else { "--no-bulk" }
+if ((Sdp archive gaia-check --release dr4 $bulkCheck) -ne 0) {
     Write-Host "STOP: some DR4 table or column names are wrong, or the archive did not answer (listed above)."
     Write-Host "Nothing was fetched. The names live in python\packages\sdp-adapters\src\sdp\adapters\archives\gaia_releases.yaml;"
     Write-Host "see docs\dr4-release-day.md."

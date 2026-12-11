@@ -6,6 +6,7 @@ import gzip
 import io
 from pathlib import Path
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
@@ -194,17 +195,24 @@ def test_a_subset_name_is_one_plain_path_segment(name: str) -> None:
 @pytest.mark.req("DSI-021")
 @pytest.mark.req("DSI-027")
 def test_a_dr4_rvs_copy_leaves_out_the_columns_dr4_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """DR4's files have no duplicated_source or rv_template_teff and call astrometric_params_solved
+    """DR4's Parquet files have no duplicated_source or rv_template_teff and call astrometric_params_solved
     astrometric_params (live archive, 2026-12-11): the subset copy must still be written."""
     dropped = {"duplicated_source", "rv_template_teff"}
     ours = [c for c in (*COLUMNS, *RV_COLUMNS) if c not in dropped]
     names = ["astrometric_params" if c == "astrometric_params_solved" else c for c in ours]
     rows = [star(0, -12.5), star(1, None), star(2, 30.25)]
-    lines = [",".join(names)] + [",".join("null" if r.get(n) is None else str(r.get(n)) for n in ours) for r in rows]
-    data = gzip.compress(("# %ECSV 1.0\n# ---\n# delimiter: ','\n" + "\n".join(lines) + "\n").encode())
-    base = publish(tmp_path / "esa", {"GaiaSource_000000-003111.csv.gz": data})
+    table = pa.table({theirs: [r.get(c) for r in rows] for c, theirs in zip(ours, names, strict=True)})
+    table = table.set_column(
+        names.index("phot_variable_flag"),
+        "phot_variable_flag",
+        pa.array([r.get("phot_variable_flag") for r in rows], type=pa.string()),
+    )
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    data = sink.getvalue().to_pybytes()
+    base = publish(tmp_path / "esa", {"GaiaSource_000000-003111.parquet": data})
     monkeypatch.setenv("SDP_ARTIFACT_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv("SDP_MIN_FREE_BYTES", "0")
     run = CliRunner().invoke(cli.app, ["archive", "bulk", "--release", "dr4", "--base-url", base, "--subset", "rvs"])
     assert run.exit_code == 0, run.output
-    assert "GaiaSource_000000-003111.csv.gz stored 2 rows" in run.stderr
+    assert "GaiaSource_000000-003111.parquet stored 2 rows" in run.stderr
