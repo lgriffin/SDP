@@ -1,8 +1,8 @@
 # Protocol UC-06: star clusters in Gaia DR4, predeclared before the release
 
-- Protocol id: `uc06-gaia-dr4-clusters`, version 1.0.0, locked on 18 November 2026: tag [`uc06-prereg-v1`](https://github.com/lgriffin/SDP/releases/tag/uc06-prereg-v1) (commit 35ded1b), deposited on Zenodo as [doi:10.5281/zenodo.24354087](https://doi.org/10.5281/zenodo.24354087) (all versions: [10.5281/zenodo.24354086](https://doi.org/10.5281/zenodo.24354086)). The deposited text is this file as of that tag; later edits are listed under "History"
+- Protocol id: `uc06-gaia-dr4-clusters`, version 1.1.0 (1.0.0 locked on 18 November 2026; amendment 1 on 11 December 2026, below): tag [`uc06-prereg-v1`](https://github.com/lgriffin/SDP/releases/tag/uc06-prereg-v1) (commit 35ded1b), deposited on Zenodo as [doi:10.5281/zenodo.24354087](https://doi.org/10.5281/zenodo.24354087) (all versions: [10.5281/zenodo.24354086](https://doi.org/10.5281/zenodo.24354086)). The deposited text is this file as of that tag; later edits are listed under "History"
 - Modules: `sdp_stellar.dr4_delta` (Part A), `sdp_stellar.companions` (Part B)
-- Predeclared Part B settings: [`sdp_stellar/uc06.json`](../../python/packages/sdp-stellar/src/sdp_stellar/uc06.json). The hash of its deciding keys is pinned as `UC06_FROZEN_SHA256` (`a0b6bcd2fd342aca77915e93ca69f75b6ee8c51f2a260ef16b01f89ba0a79aa0`; the declared release, `gaia:DR4`, is part of it), a test checks it, and `sdp companions screen --protocol uc06` refuses any other settings. Requirement STL-044.
+- Predeclared Part B settings: [`sdp_stellar/uc06.json`](../../python/packages/sdp-stellar/src/sdp_stellar/uc06.json). The hash of its deciding keys is pinned as `UC06_FROZEN_SHA256` (at the lock `a0b6bcd2fd342aca77915e93ca69f75b6ee8c51f2a260ef16b01f89ba0a79aa0`, kept as `UC06_V1_FROZEN_SHA256`; after amendment 1 `c3ba98aca3b1d75131ff44b964228819bcc7da5f41574f2bfb3206100b02794a`; the declared release, `gaia:DR4`, is part of it), a test checks it, and `sdp companions screen --protocol uc06` refuses any other settings. Requirement STL-044.
 - Lock deadline: Monday 24 November 2026 (met on 18 November). The Gaia archive goes offline on 25 November and Gaia DR4 is released on 2 December 2026.
 - Rule of this protocol: it is committed, tagged and deposited publicly before any Gaia DR4 data is read. Anything changed after the lock is a dated, labelled amendment and is reported as such.
 
@@ -77,6 +77,56 @@ The verdict, the counts and expected counts, the per-cluster table, every flagge
 - 32 of the 52 screened groups exceed the 3,000-member cap, so the test rests on 20 clusters.
 - Membership is found from DR3 seeds, so clusters DR3 missed cannot be tested.
 
+## Amendment 1: Gaia DR4's binary-mass vocabulary (11 December 2026)
+
+**Status: proposed by Claude on 11 December 2026 for Leigh's review. It takes effect only when Leigh merges it.**
+
+**When and what was seen.** Gaia DR4 was released on 2 December 2026. On 11 December the DR4 table and
+column names were checked against the archive's `TAP_SCHEMA` (PR #217). Only one DR4 star was looked at
+under any dark-partner rule: Gaia BH1, the known answer. No cluster was screened and no field rate,
+count or member list was computed before this amendment was written.
+
+**Why a mapping is not enough.** The lock's "Known weaknesses" allows DR4 names to be mapped without an
+amendment "provided no selection value changes". Three things in DR4 are values, not names:
+
+1. Gaia's mass table writes the combination DR3 called `Orbital+M1` as `ORBITAL_M1`, and adds
+   `ORBITAL_LIA_M1`: the same `Orbital` solution combined with Gaia's RVS orbit of the same star. Gaia BH1
+   has only an `ORBITAL_LIA_M1` row.
+2. For `ORBITAL_LIA_M1` Gaia *measures* the G-band flux ratio (16% and 84% levels) instead of testing
+   which main-sequence flux ratios fit. So the v1 rule "`fluxratio_upper` = 0" no longer means what it
+   meant. BH1's measured ratio is -0.10 (16%: -0.23, 84%: 0.038), which is clearly dark but not exactly 0.
+3. DR4 has no AMRF class III flag and no `OrbitalTargetedSearchValidated` or
+   `OrbitalAlternativeValidated` solution types.
+
+Under v1's settings, DR4 would give no usable orbit with a mass, and BH1 would fail the known-answer
+check. No verdict could count.
+
+**The change** (in `uc06.json` `orbits` only; nothing else in the file changes, and nothing is removed):
+
+| Setting | v1 (18 November) | Amendment 1 |
+|---|---|---|
+| `combination_methods` | `Orbital+M1` | `Orbital+M1`, `ORBITAL_M1`, `ORBITAL_LIA_M1` |
+| `measured_flux_ratio` | (none) | for `ORBITAL_LIA_M1`: dark when the flux ratio's 84% level is below 1 **and** Gaia's 16% partner mass is above the star's own mass |
+| `solution_types` | `Orbital`, `OrbitalTargetedSearchValidated`, `OrbitalAlternativeValidated` | unchanged (in DR4 only `Orbital` matches) |
+
+The measured rule follows STL-020's meaning ("no main-sequence flux ratio fits the partner"): a
+main-sequence partner heavier than the star would be the brighter of the two (flux ratio above 1). So a
+measured ratio below 1, together with a partner whose lower mass bound is above the star's mass, rules
+out a main-sequence partner. For `ORBITAL_M1` Gaia still tests main-sequence flux ratios, and v1's rule
+(`fluxratio_upper` = 0) applies unchanged. DR4 gives `Orbital` orbits as Campbell elements, so the
+photocentre size is DR4's `semi_major_axis` instead of being computed from A, B, F, G. That is the same
+quantity and is not a setting.
+
+**Effects.** The DR3 dry run is unchanged: its rows are all `Orbital+M1`, which the measured rule does
+not touch. Gaia BH1 in DR4 is judged a neutron star or black hole (partner lower bound 4.75 solar masses
+from Gaia; 10.4 solar masses at Gaia's M1 from SDP's mass function). The new settings hash is
+`c3ba98aca3b1d75131ff44b964228819bcc7da5f41574f2bfb3206100b02794a`. A test shows that putting v1's
+orbit settings back gives v1's hash, so nothing else moved.
+
+**Reported as an amendment.** The Part B write-up will state that the verdict uses amendment 1, give
+this table, and also report the count under the narrower reading (`ORBITAL_M1` only, the closest
+literal match to v1) beside it.
+
 ## Outputs and timeline
 
 1. Lock: this file at 1.0.0, frozen settings files, git tag `uc06-prereg-v1`, Zenodo deposit for a DOI (Leigh's account). Done 18 November 2026: [doi:10.5281/zenodo.24354087](https://doi.org/10.5281/zenodo.24354087).
@@ -89,3 +139,4 @@ The verdict, the counts and expected counts, the per-cluster table, every flagge
 - 0.2.0, 17 November 2026: Leigh accepted the 1 kpc scope, the 3,000-member cap, and epoch astrometry as reported only.
 - 1.0.0, 18 November 2026: after code review, H0 needs at least 3 expected dark partners, the release joined the pinned settings, and a verdict counts only on DR4 data, the predeclared cluster list and a flagged Gaia BH1. Earlier the same day: after the DR3 dry run already gave a wobble excess, Leigh chose dark partners to decide; the wobble excess is reported only. Cluster list hash added.
 - After the lock, 18 November 2026: the tag and Zenodo DOI were added to this file. This is a record of the lock, not an amendment; no hypothesis, setting, threshold or hash changed.
+- 1.1.0, 11 December 2026: **Amendment 1** (above), after DR4's release and before any cluster was screened. DR4's binary-mass vocabulary was added to the orbit settings; nothing was removed. `UC06_FROZEN_SHA256` changed; v1's hash is kept as `UC06_V1_FROZEN_SHA256`.

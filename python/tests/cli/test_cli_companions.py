@@ -308,6 +308,14 @@ def _dr4_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gaia_releases, "load_releases", lambda path=None: patched)
 
 
+def _as_dr4(orbits: pa.Table) -> pa.Table:
+    """An invented DR3 orbit table as DR4 writes it: DR3's Orbital+M1 is DR4's ORBITAL_M1 (amendment 1)."""
+    i = orbits.column_names.index("combination_method")
+    methods = ["ORBITAL_M1" if m == "Orbital+M1" else m for m in orbits.column(i).to_pylist()]
+    dr4 = orbits.set_column(i, "combination_method", pa.array(methods, type=pa.string()))
+    return dr4.replace_schema_metadata({b"sdp.release": b"gaia:DR4"})
+
+
 def _dr4_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
     """gaia_releases.yaml as it will be on release day: DR4's names confirmed."""
     from dataclasses import replace
@@ -331,9 +339,7 @@ def test_a_uc06_screen_reads_dr4_by_default_and_refuses_while_its_names_are_unco
     assert fetch.exit_code != 0 and "not yet checked" in str(fetch.exception)
     # a DR4-labelled orbit table on disk does not get past the gate either
     dr3 = pq.read_table(data / "companions" / cmd.ORBITS_FILE)
-    pq.write_table(
-        dr3.replace_schema_metadata({b"sdp.release": b"gaia:DR4"}), data / "companions" / cmd.orbits_file("dr4")
-    )
+    pq.write_table(_as_dr4(dr3), data / "companions" / cmd.orbits_file("dr4"))
     field = runner.invoke(cli.app, ["companions", "field", "--protocol", "uc06"])
     assert field.exit_code != 0 and "not yet checked" in str(field.exception)
 
@@ -349,9 +355,7 @@ def test_a_dr4_screen_fixes_footprints_from_dr3_seeds_and_reads_members_and_fiel
     cols["source_id"] = cols["source_id"] + 50_000_000
     store_copy(data / "artifacts", cols, prefix="bulk/gaia/gaia_DR4")
     dr3 = pq.read_table(data / "companions" / cmd.ORBITS_FILE)
-    pq.write_table(
-        dr3.replace_schema_metadata({b"sdp.release": b"gaia:DR4"}), data / "companions" / cmd.orbits_file("dr4")
-    )
+    pq.write_table(_as_dr4(dr3), data / "companions" / cmd.orbits_file("dr4"))
     result = runner.invoke(cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "uc06"])
     assert result.exit_code == 0, result.output
     summary = json.loads(result.stdout)
@@ -371,9 +375,7 @@ def test_the_uc06_field_list_reads_the_declared_releases_orbits(data: Path, monk
     missing = runner.invoke(cli.app, ["companions", "field", "--protocol", "uc06"])
     assert missing.exit_code != 0 and cmd.orbits_file("dr4") in str(missing.exception)
     dr3 = pq.read_table(data / "companions" / cmd.ORBITS_FILE)
-    pq.write_table(
-        dr3.replace_schema_metadata({b"sdp.release": b"gaia:DR4"}), data / "companions" / cmd.orbits_file("dr4")
-    )
+    pq.write_table(_as_dr4(dr3), data / "companions" / cmd.orbits_file("dr4"))
     result = runner.invoke(cli.app, ["companions", "field", "--protocol", "uc06"])
     assert result.exit_code == 0, result.output
     assert (data / "companions" / "field-uc06.csv").exists()
@@ -392,9 +394,7 @@ def test_a_missing_dr4_copy_stops_the_screen_before_any_pass(data: Path, monkeyp
 
     monkeypatch.setattr(cmd, "_scan", counted)
     dr3 = pq.read_table(data / "companions" / cmd.ORBITS_FILE)
-    pq.write_table(
-        dr3.replace_schema_metadata({b"sdp.release": b"gaia:DR4"}), data / "companions" / cmd.orbits_file("dr4")
-    )
+    pq.write_table(_as_dr4(dr3), data / "companions" / cmd.orbits_file("dr4"))
     result = runner.invoke(cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "uc06"])
     assert result.exit_code != 0 and "bulk Gaia DR4 copy is missing" in str(result.exception)
     assert passes == [], "no pass over any copy starts before both copies are known complete"

@@ -326,6 +326,7 @@ UC06 = c.load_settings(c.UC06_FILE)
 @pytest.mark.req("STL-044")
 def test_the_uc06_settings_are_the_ones_leigh_accepted_and_their_hash_is_pinned() -> None:
     assert c.frozen_sha256(UC06) == c.UC06_FROZEN_SHA256
+    assert c.UC06_V1_FROZEN_SHA256 == "a0b6bcd2fd342aca77915e93ca69f75b6ee8c51f2a260ef16b01f89ba0a79aa0"
     assert UC06["membership"]["parallax_min_mas"] == 1.0  # 1 kpc scope
     assert UC06["test"]["max_members"] == 3000
     assert UC06["test"]["decides"].startswith("dark-partners")
@@ -345,6 +346,46 @@ def test_the_uc06_settings_are_the_ones_leigh_accepted_and_their_hash_is_pinned(
     reworded = copy.deepcopy(UC06)
     reworded["status"] = "reworded"
     assert c.frozen_sha256(reworded) == c.UC06_FROZEN_SHA256
+
+
+@pytest.mark.req("STL-044")
+def test_amendment_1_changes_only_the_orbit_settings_and_putting_v1s_back_gives_v1s_hash() -> None:
+    """UC-06 amendment 1 (11 December 2026) adds DR4's vocabulary to the orbit settings and removes nothing."""
+    assert UC06["orbits"]["solution_types"] == [
+        "Orbital",
+        "OrbitalTargetedSearchValidated",
+        "OrbitalAlternativeValidated",
+    ]
+    assert UC06["orbits"]["combination_methods"] == ["Orbital+M1", "ORBITAL_M1", "ORBITAL_LIA_M1"]
+    assert UC06["orbits"]["measured_flux_ratio"] == {
+        "methods": ["ORBITAL_LIA_M1"],
+        "upper_below": 1.0,
+        "partner_heavier": True,
+    }
+    v1 = copy.deepcopy(UC06)
+    v1["orbits"] = {
+        "solution_types": ["Orbital", "OrbitalTargetedSearchValidated", "OrbitalAlternativeValidated"],
+        "combination_methods": ["Orbital+M1"],
+        "significance_min": 5.0,
+        "parallax_over_error_min": 10.0,
+    }
+    assert c.frozen_sha256(v1) == c.UC06_V1_FROZEN_SHA256 != c.UC06_FROZEN_SHA256
+    assert UC06["amendments"][0].startswith("Amendment 1 (11 December 2026")
+
+
+@pytest.mark.req("STL-020")
+def test_a_measured_flux_ratio_makes_a_heavier_partner_dark_only_when_it_is_below_one() -> None:
+    """Gaia BH1 in DR4 (live nss_masses, 2026-12-11): ORBITAL_LIA_M1, m1 0.93, m2_lower 4.75, flux ratio
+    84% level 0.038. Under v1's rule it is not dark (the ratio is not exactly 0); under amendment 1 it is."""
+    orbits = orbit_rows([0.93, 0.93, 0.93, 1.0], [9.0, 9.0, 0.5, 9.0], [2.06] * 4, [185.3] * 4, [False] * 4)
+    orbits["combination_method"] = np.asarray(["ORBITAL_LIA_M1"] * 3 + ["ORBITAL_M1"], dtype=object)
+    orbits["fluxratio_upper"] = np.asarray([0.038, 1.2, 0.038, 0.038])
+    orbits["m2_lower"] = np.asarray([4.75, 4.75, 0.4, 4.75])
+    assert not c.is_dark(orbits).any(), "v1's rule (and the DR3 trial's) needs a flux ratio of exactly 0"
+    # bright partner, then lighter than the star, then a method whose flux ratio is tested not measured
+    assert c.is_dark(orbits, UC06).tolist() == [True, False, False, False]
+    _, verdicts = c.judge(orbits, UC06)
+    assert verdicts[0] == c.COMPACT
 
 
 @pytest.mark.req("STL-044")
