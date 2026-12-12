@@ -30,14 +30,19 @@ def _column(values: np.ndarray, mask: np.ndarray | None) -> pa.Array:
 
 
 def parse(body: bytes) -> pa.Table:
-    """The first table of a VOTable document; a QUERY_STATUS of ERROR raises TapQueryError."""
+    """The first table of a VOTable document; a QUERY_STATUS of ERROR raises TapQueryError, and one of
+    OVERFLOW (the service cut the answer short) is kept as the schema metadata ``sdp.overflow``."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", VOWarning)
         document = votable.parse(io.BytesIO(body), verify="ignore")
+    overflow = False
     for resource in document.resources:
-        for info in resource.infos:
+        infos = [*resource.infos, *(i for t in resource.tables for i in getattr(t, "infos", []))]
+        for info in infos:
             if info.name == "QUERY_STATUS" and str(info.value).upper() == "ERROR":
                 raise TapQueryError((info.content or "TAP query failed").strip())
+            # TAP 1.1 section 3.4: a service that cut the answer at its own row limit says OVERFLOW
+            overflow = overflow or (info.name == "QUERY_STATUS" and str(info.value).upper() == "OVERFLOW")
     table = document.get_first_table()
     array = table.array
     columns: dict[str, pa.Array] = {}
@@ -46,7 +51,8 @@ def parse(body: bytes) -> pa.Table:
         data = np.ma.getdata(array[f.ID or f.name])
         mask = np.ma.getmaskarray(array[f.ID or f.name])
         columns[name] = _column(np.asarray(data), np.asarray(mask) if mask.ndim == 1 else None)
-    return pa.table(columns)
+    out = pa.table(columns)
+    return out.replace_schema_metadata({b"sdp.overflow": b"true"}) if overflow else out
 
 
 def to_votable(table: pa.Table) -> bytes:

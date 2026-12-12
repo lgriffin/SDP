@@ -249,7 +249,8 @@ def test_a_range_the_archive_stops_is_asked_for_in_halves_and_a_resume_goes_stra
     asked.clear()
     down["after"] = 99
     table = nss.fetch_orbits(None, parts=1, parts_dir=tmp_path, sleep=lambda s: None)  # type: ignore[arg-type]
-    assert len(asked) == 3  # the second half, then its two quarters: nothing saved is asked for again
+    # the second half was stopped before the service went away, and that is remembered: only its quarters
+    assert len(asked) == 2 and all(b - a <= quarter + 1 for a, b in asked)
     assert table.num_rows == 4 and table.column("source_id").to_pylist()[0] == lo + 1
 
 
@@ -259,9 +260,30 @@ def test_a_failure_that_is_not_a_stop_is_not_split(monkeypatch: pytest.MonkeyPat
 
     def run_async(t: object, url: str, query: str, maxrec: int, what: str, **k: object) -> pa.Table:
         calls.append(query)
-        raise TransportError(f"{what}: the async job ended ERROR: Cannot parse query", 400)
+        raise TransportError(f"{what}: the async job ended ERROR: Cannot parse query; job ABORTED", 400)
 
     monkeypatch.setattr(nss, "run_async", run_async)
     with pytest.raises(TransportError, match="ERROR"):
         nss.fetch_orbits(None, parts=1, sleep=lambda s: None)  # type: ignore[arg-type]
     assert len(calls) == 1
+
+
+@pytest.mark.req("DSI-026")
+def test_an_answer_the_service_cut_short_is_split_not_kept(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from sdp.adapters.archives import votable
+
+    lo, hi = nss.ranges(1)[0]
+    asked: list[int] = []
+
+    def run_async(t: object, url: str, query: str, maxrec: int, what: str, **k: object) -> pa.Table:
+        a, b = (int(x) for x in query.rsplit("BETWEEN ", 1)[1].split(" AND "))
+        asked.append(a)
+        doc = votable.to_votable(pa.table(rows([a + 1], ["Orbital"], ["Orbital+M1"], [0.8])))
+        if b - a > (hi - lo) // 2 + 1:  # the whole range: the service stops at its own limit and says so
+            doc = doc.replace(b"</RESOURCE>", b'<INFO name="QUERY_STATUS" value="OVERFLOW"/></RESOURCE>', 1)
+        return votable.parse(doc)
+
+    monkeypatch.setattr(nss, "run_async", run_async)
+    table = nss.fetch_orbits(None, parts=1, parts_dir=tmp_path, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert len(asked) == 3 and table.num_rows == 2
+    assert (tmp_path / "part-001-of-001.split").exists() and not (tmp_path / "part-001-of-001.parquet").exists()

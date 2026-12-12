@@ -157,8 +157,8 @@ def one_mass_per_orbit(table: pa.Table) -> pa.Table:
 
 
 def _checked(table: pa.Table, what: str, r: GaiaRelease | None = None) -> pa.Table:
-    if table.num_rows >= MAXREC:
-        raise ValueError(f"{what}: {table.num_rows} rows reached MAXREC; ask in more parts")
+    if table.num_rows >= MAXREC or (table.schema.metadata or {}).get(b"sdp.overflow") == b"true":
+        raise ValueError(f"{what}: {table.num_rows} rows reached MAXREC or the service's own limit; ask in more parts")
     required = [*ORBIT_COLUMNS, *SOURCE_COLUMNS, *MASS_COLUMNS]
     if r is not None and r.orbit_size == "semi_major_axis":
         required.append("semi_major_axis")  # the only size DR4's Orbital solutions carry
@@ -240,7 +240,8 @@ def fetch_orbits(
 
 def _stopped(exc: Exception) -> bool:
     """The archive stopped the job (its time limit) or the answer reached MAXREC: a smaller range may do."""
-    return (isinstance(exc, TransportError) and "ABORTED" in str(exc)) or (
+    # the phase as run_async reports it, not any mention of the word in the service's message
+    return (isinstance(exc, TransportError) and "the async job ended ABORTED" in str(exc)) or (
         isinstance(exc, ValueError) and "reached MAXREC" in str(exc)
     )
 
@@ -268,8 +269,8 @@ def _fetch_range(
     saved = parts_dir / f"{stem}.parquet" if parts_dir is not None else None
     if saved is not None and saved.exists():
         return [_checked(pq.read_table(saved), f"saved {saved.name}", r)]
-    pieces = f"{stem}[01]*.parquet" if path else f"{stem}.[01]*.parquet"
-    split = parts_dir is not None and any(parts_dir.glob(pieces))
+    marker = parts_dir / f"{stem}.split" if parts_dir is not None else None
+    split = marker is not None and marker.exists()
     if not split:
         what = f"Gaia {r.name.upper()} orbits part {number}/{total}" + (f" piece {path}" if path else "")
         try:
@@ -282,6 +283,9 @@ def _fetch_range(
             if not _stopped(exc) or len(path) >= MAX_SPLITS or hi <= lo:
                 raise
             log.info("%s: %s; asking for it in two halves", what, str(exc)[:120])
+            if marker is not None:  # a resumed run goes straight to the halves
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(f"{lo} {hi}\n", "utf-8")
         else:
             if saved is not None:
                 saved.parent.mkdir(parents=True, exist_ok=True)
