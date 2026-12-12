@@ -137,8 +137,10 @@ def _clusters(settings: Mapping[str, Any], only: Sequence[str]) -> list[str]:
     return [n for n in names if not only or n in only]
 
 
-def _cone_query(settings: Mapping[str, Any], release: str, c: Any) -> str:
-    """The query for one cluster's cone in one release, from the current settings."""
+def _cone_query(
+    settings: Mapping[str, Any], release: str, c: Any, tile: tuple[float, float, float] | None = None
+) -> str:
+    """The query for one cluster's cone in one release, from the current settings (or for one tile of it)."""
     from sdp.adapters.archives import gaia_delta
     from sdp_stellar import dr4_delta as d
 
@@ -154,6 +156,7 @@ def _cone_query(settings: Mapping[str, Any], release: str, c: Any) -> str:
         hi,
         float(settings["selection"]["g_max"]),
         r.columns,
+        tile,
     )
 
 
@@ -162,11 +165,16 @@ def delta_fetch(
     release: Annotated[str, typer.Option(help="The Gaia release: dr2, dr3 or dr4")] = "dr3",
     cluster: Annotated[list[str] | None, typer.Option(help="Only this seed cluster (HR23 name); repeatable")] = None,
     out: Annotated[Path | None, typer.Option(help="Folder (default <SDP data>/delta)")] = None,
+    missing_only: Annotated[
+        bool, typer.Option("--missing-only", help="Fetch only cones never kept; leave a kept cone as it is")
+    ] = False,
 ) -> None:
     """Each seed cluster's stars in one release (a cone of its tidal radius), kept as Parquet; a cone
     already fetched with the current settings is skipped, and one fetched with other settings is fetched
-    again. For DR3 HR23's own member lists are kept too, for the sanity check. A cluster the archives
-    fail on is named and the command exits 1; running it again fetches only what is missing."""
+    again (with --missing-only it is left alone and named; compare then skips it). For DR3 HR23's own
+    member lists are kept too, for the sanity check; a list VizieR cannot give is named and left for the
+    next run. A cluster the Gaia archive fails on is named and the command exits 1; running it again
+    fetches only what is missing."""
     from sdp_stellar import dr4_delta as d
 
     settings = d.load_settings()
@@ -179,7 +187,7 @@ def delta_fetch(
     failed = [n for n in names if n not in seeds]
     for name in (n for n in names if n in seeds):
         try:
-            _fetch_one(t, settings, release, d.Cluster.from_row(seeds[name]), name, base)
+            _fetch_one(t, settings, release, d.Cluster.from_row(seeds[name]), name, base, missing_only)
         except ARCHIVE_FAILURES as exc:
             _say(f"{release} {name}: not fetched ({exc})")
             failed.append(name)
@@ -188,17 +196,38 @@ def delta_fetch(
         raise typer.Exit(1)
 
 
-def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, name: str, base: Path) -> None:
+def _fetch_one(
+    t: Transport, settings: Mapping[str, Any], release: str, c: Any, name: str, base: Path, missing_only: bool = False
+) -> None:
+    import shutil
+
     import pyarrow.parquet as pq
 
     from sdp.adapters.archives import gaia_delta
 
     target = base / release / f"{name}.parquet"
     query = _cone_query(settings, release, c)
-    if _kept_query(target) != query:
+    kept = _kept_query(target)
+    if missing_only and kept is not None and kept != query:
+        _say(f"{release} {name}: the kept cone was fetched with other settings; left as it is (--missing-only)")
+    elif kept != query:
         if target.exists():
             _say(f"{release} {name}: the kept cone was fetched with other settings, so it is fetched again")
-        stars = gaia_delta.cone(gaia_transport(), query, f"{release} {name}", gaia(release).tap)
+        tiles = gaia_delta.tiles(c.ra, c.dec, c.rt)
+        if tiles:
+            # a wide cone as small tiles, each one job: the archive stops a job after 60 seconds. The kept
+            # cone carries the whole cone's query, so it is the same cone however it was fetched.
+            _say(f"{release} {name}: {len(tiles)} tiles of {gaia_delta.TILE_RADIUS_DEG} degrees")
+            stars = gaia_delta.tiled_cone(
+                gaia_transport(),
+                tiles,
+                lambda t_: _cone_query(settings, release, c, t_),
+                f"{release} {name}",
+                gaia(release).tap,
+                keep=base / release / ".tiles" / name,
+            )
+        else:
+            stars = gaia_delta.cone(gaia_transport(), query, f"{release} {name}", gaia(release).tap)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".parquet.tmp")
         pq.write_table(
@@ -206,10 +235,15 @@ def _fetch_one(t: Transport, settings: Mapping[str, Any], release: str, c: Any, 
             tmp,
         )
         tmp.replace(target)  # a cone is either whole or absent, so an interrupted write is fetched again
+        shutil.rmtree(base / release / ".tiles" / name, ignore_errors=True)
         _say(f"{release} {name}: {stars.num_rows:,} stars")
     members = base / "hr23-members" / f"{name}.json"
     if release == "dr3" and not members.exists():
-        _write_json(members, gaia_delta.hr23_members(gaia_delta.vizier(t), name))
+        try:
+            _write_json(members, gaia_delta.hr23_members(gaia_delta.vizier(t), name))
+        except ARCHIVE_FAILURES as exc:
+            # only the sanity check needs it: compare names the cluster as unchecked, and a later fetch tries again
+            _say(f"{release} {name}: HR23 member list not fetched ({exc}); compare will name it unchecked")
 
 
 def _matches(
@@ -269,6 +303,8 @@ def delta_compare(
         a_path, b_path = base / earlier / f"{name}.parquet", base / later / f"{name}.parquet"
         if not (a_path.exists() and b_path.exists()):
             skipped.append(name)
+            absent = [r for r, p in ((earlier, a_path), (later, b_path)) if not p.exists()]
+            _say(f"{name}: not compared, no {' or '.join(absent)} cone (run `sdp delta fetch --release {absent[0]}`)")
             continue
         c = d.Cluster.from_row(seeds[name])
         (a, a_query), (b, b_query) = _stars(a_path), _stars(b_path)
