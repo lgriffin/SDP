@@ -218,3 +218,50 @@ def test_a_dr4_answer_or_saved_part_without_semi_major_axis_is_refused(tmp_path:
     pq.write_table(table, parts / "part-001-of-001.parquet")
     with pytest.raises(ValueError, match="semi_major_axis"):
         nss.fetch_orbits(PrimedService(), parts=1, parts_dir=parts, mode="sync", release=dr4)
+
+
+@pytest.mark.req("DSI-026")
+def test_a_range_the_archive_stops_is_asked_for_in_halves_and_a_resume_goes_straight_to_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lo, hi = nss.ranges(1)[0]
+    quarter = (hi - lo) // 4
+    asked: list[tuple[int, int]] = []
+    down = {"after": 99}
+
+    def run_async(t: object, url: str, query: str, maxrec: int, what: str, **k: object) -> pa.Table:
+        a, b = (int(x) for x in query.rsplit("BETWEEN ", 1)[1].split(" AND "))
+        asked.append((a, b))
+        if b - a > quarter + 1:  # the archive's time limit, for anything wider than a quarter
+            raise TransportError(f"{what}: the async job ended ABORTED: Maximum execution time (60 s) reached")
+        if len(asked) > down["after"]:
+            raise TransportError(f"{what}: HTTP 503", 503)
+        return pa.table(rows([a + 1], ["Orbital"], ["Orbital+M1"], [0.8]))
+
+    monkeypatch.setattr(nss, "run_async", run_async)
+    down["after"] = 4  # whole, first half, first quarter, second quarter, then the service goes away
+    with pytest.raises(TransportError, match="503"):
+        nss.fetch_orbits(None, parts=1, parts_dir=tmp_path, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert sorted(p.name for p in tmp_path.glob("part-*.parquet")) == [
+        "part-001-of-001.00.parquet",
+        "part-001-of-001.01.parquet",
+    ]
+    asked.clear()
+    down["after"] = 99
+    table = nss.fetch_orbits(None, parts=1, parts_dir=tmp_path, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert len(asked) == 3  # the second half, then its two quarters: nothing saved is asked for again
+    assert table.num_rows == 4 and table.column("source_id").to_pylist()[0] == lo + 1
+
+
+@pytest.mark.req("DSI-026")
+def test_a_failure_that_is_not_a_stop_is_not_split(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def run_async(t: object, url: str, query: str, maxrec: int, what: str, **k: object) -> pa.Table:
+        calls.append(query)
+        raise TransportError(f"{what}: the async job ended ERROR: Cannot parse query", 400)
+
+    monkeypatch.setattr(nss, "run_async", run_async)
+    with pytest.raises(TransportError, match="ERROR"):
+        nss.fetch_orbits(None, parts=1, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert len(calls) == 1

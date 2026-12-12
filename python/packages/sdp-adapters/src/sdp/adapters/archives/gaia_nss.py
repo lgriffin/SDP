@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pyarrow as pa
 
-from sdp.adapters.archives.transport import Transport
+from sdp.adapters.archives.transport import Transport, TransportError
 from sdp.adapters.archives.vo import run_async, run_sync, sync_request
 
 if TYPE_CHECKING:
@@ -37,8 +37,15 @@ LICENCE = "CC BY-SA 3.0 IGO (ESA Gaia, https://www.cosmos.esa.int/web/gaia-users
 SOURCE_ID_MAX = 2**63 - 1
 #: ranges asked for in turn; about 14,000 orbits each, which the synchronous service returns in seconds
 PARTS = 36
+#: DR4 has about four times as many: a DR3-sized range took over 60 s, a quarter of one 37 s (12 December
+#: 2026), so DR4 starts from ranges a quarter the size
+PARTS_BY_RELEASE = {"dr4": 144}
 #: rows allowed per answer, well above any one range's count, so a cut-off would show as a short answer
 MAXREC = 200_000
+#: Gaia's archive stops an anonymous job after 60 seconds, and DR4 has many more orbits than DR3: a range
+#: the archive stops (ABORTED), or one whose answer reaches MAXREC, is asked for again as two halves, at
+#: most this many times over (2^12 pieces of one part)
+MAX_SPLITS = 12
 
 ORBIT_COLUMNS = (
     "source_id",
@@ -190,7 +197,7 @@ def fetch_targets(
 
 def fetch_orbits(
     transport: Transport,
-    parts: int = PARTS,
+    parts: int | None = None,
     service_url: str | None = None,
     progress: Callable[[int, int], None] | None = None,
     parts_dir: Path | None = None,
@@ -203,10 +210,10 @@ def fetch_orbits(
     With ``parts_dir`` each source_id range is saved there as it arrives, and a range already saved is
     read back instead of asked for again, so a download that stops part way resumes where it stopped.
     Each range is an async job unless ``mode`` is ``"sync"``."""
-    import pyarrow.parquet as pq
 
     r = release or _dr3()
     url = service_url or r.tap
+    parts = parts or PARTS_BY_RELEASE.get(r.name, PARTS)
     if parts_dir is not None:
         # saved parts are one release's: a folder left by another release is never mixed in
         marker = parts_dir / "release.txt"
@@ -220,26 +227,70 @@ def fetch_orbits(
             raise ValueError(f"{parts_dir} holds parts of an unrecorded release (DR3), not {r.label}")
         parts_dir.mkdir(parents=True, exist_ok=True)
         marker.write_text(r.label + "\n", "utf-8")
-    tables = []
+    tables: list[pa.Table] = []
     spans = ranges(parts)
     for i, (lo, hi) in enumerate(spans):
-        saved = parts_dir / f"part-{i + 1:03d}-of-{parts:03d}.parquet" if parts_dir is not None else None
-        if saved is not None and saved.exists():
-            table = _checked(pq.read_table(saved), f"saved {saved.name}", r)
-        else:
-            what = f"Gaia {r.name.upper()} orbits part {i + 1}/{len(spans)}"
+        name = f"part-{i + 1:03d}-of-{parts:03d}"
+        tables += _fetch_range(transport, url, lo, hi, name, i + 1, len(spans), parts_dir, mode, sleep, r)
+        if progress is not None:
+            progress(i + 1, len(spans))
+    whole = one_mass_per_orbit(pa.concat_tables(tables, promote_options="permissive").combine_chunks())
+    return _with_metadata(whole, f"{_select(r)} (in {parts} source_id ranges)", parts, r)
+
+
+def _stopped(exc: Exception) -> bool:
+    """The archive stopped the job (its time limit) or the answer reached MAXREC: a smaller range may do."""
+    return (isinstance(exc, TransportError) and "ABORTED" in str(exc)) or (
+        isinstance(exc, ValueError) and "reached MAXREC" in str(exc)
+    )
+
+
+def _fetch_range(
+    transport: Transport,
+    url: str,
+    lo: int,
+    hi: int,
+    name: str,
+    number: int,
+    total: int,
+    parts_dir: Path | None,
+    mode: Literal["async", "sync"],
+    sleep: Callable[[float], None],
+    r: GaiaRelease,
+    path: str = "",
+) -> list[pa.Table]:
+    """One source_id range as one or more tables. ``path`` names a half of a half (``"01"``: the second
+    half of the first half); each piece is saved as it arrives, and a range with saved pieces is not asked
+    for whole again, so a resumed download goes straight to what it lacks."""
+    import pyarrow.parquet as pq
+
+    stem = name + (f".{path}" if path else "")
+    saved = parts_dir / f"{stem}.parquet" if parts_dir is not None else None
+    if saved is not None and saved.exists():
+        return [_checked(pq.read_table(saved), f"saved {saved.name}", r)]
+    pieces = f"{stem}[01]*.parquet" if path else f"{stem}.[01]*.parquet"
+    split = parts_dir is not None and any(parts_dir.glob(pieces))
+    if not split:
+        what = f"Gaia {r.name.upper()} orbits part {number}/{total}" + (f" piece {path}" if path else "")
+        try:
             if mode == "async":
                 table = run_async(transport, url, orbit_query(lo, hi, r), MAXREC, what, sleep=sleep)
             else:
                 table = run_sync(transport, sync_request(url, orbit_query(lo, hi, r), MAXREC), what)
             table = _checked(table, f"Gaia {r.name.upper()} orbits {lo}..{hi}", r)
+        except (TransportError, ValueError) as exc:
+            if not _stopped(exc) or len(path) >= MAX_SPLITS or hi <= lo:
+                raise
+            log.info("%s: %s; asking for it in two halves", what, str(exc)[:120])
+        else:
             if saved is not None:
                 saved.parent.mkdir(parents=True, exist_ok=True)
                 tmp = saved.with_suffix(".tmp")
                 pq.write_table(table, tmp)
                 tmp.replace(saved)
-        tables.append(table)
-        if progress is not None:
-            progress(i + 1, len(spans))
-    whole = one_mass_per_orbit(pa.concat_tables(tables, promote_options="permissive").combine_chunks())
-    return _with_metadata(whole, f"{_select(r)} (in {parts} source_id ranges)", parts, r)
+            return [table]
+    mid = lo + (hi - lo) // 2
+    return [
+        *_fetch_range(transport, url, lo, mid, name, number, total, parts_dir, mode, sleep, r, path + "0"),
+        *_fetch_range(transport, url, mid + 1, hi, name, number, total, parts_dir, mode, sleep, r, path + "1"),
+    ]
