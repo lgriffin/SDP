@@ -297,6 +297,22 @@ def test_a_uc06_screen_matches_the_field_on_crowding_and_gives_the_stacked_verdi
     assert bad.exit_code != 0 and "'trial' or 'uc06'" in str(bad.exception)
 
 
+@pytest.mark.req("STL-044")
+def test_a_screen_whose_uc06_test_counts_is_labelled_predeclared(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = cmd._uc06_test
+
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {**real(*args, **kwargs), "counts": True, "not_counted_because": []}
+
+    monkeypatch.setattr(cmd, "_uc06_test", counted)
+    result = runner.invoke(
+        cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "uc06", "--stars", "dr3"]
+    )
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.stdout)
+    assert summary["status"].startswith("PREDECLARED") and "candidates are EXPLORATORY" in summary["status"]
+
+
 def _dr4_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
     """gaia_releases.yaml as it was before release day: DR4's names not yet checked."""
     from dataclasses import replace
