@@ -291,6 +291,7 @@ def test_a_uc06_screen_matches_the_field_on_crowding_and_gives_the_stacked_verdi
     assert "not gaia:DR4" in why and "not the predeclared one" in why
     assert summary["test"]["gaia_bh1_flagged"] is True and "Gaia BH1" not in why
     assert summary["test"]["h2_search"].startswith("not searched")
+    assert summary["test"]["narrow_reading"]["combination_methods"] == ["Orbital+M1", "ORBITAL_M1"]
     listing = (data / "companions" / "clusters" / "cluster-list.json").read_bytes()
     assert hashlib.sha256(listing).hexdigest() == summary["cluster_list_sha256"]
     bad = runner.invoke(cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "dr9"])
