@@ -286,15 +286,34 @@ def test_a_uc06_screen_matches_the_field_on_crowding_and_gives_the_stacked_verdi
     assert summary["test"]["clusters_in_test"] == 1
     assert summary["test"]["verdict"] in ("H1", "H0", "inconclusive")
     # invented DR3 stars and an invented sweep: the verdict is shown but does not count
-    assert summary["test"]["counts"] is False
+    assert summary["test"]["counts"] is False and summary["predeclared_test_counts"] is False
     why = " ".join(summary["test"]["not_counted_because"])
     assert "not gaia:DR4" in why and "not the predeclared one" in why
     assert summary["test"]["gaia_bh1_flagged"] is True and "Gaia BH1" not in why
     assert summary["test"]["h2_search"].startswith("not searched")
+    assert summary["test"]["narrow_reading"]["combination_methods"] == ["Orbital+M1", "ORBITAL_M1"]
     listing = (data / "companions" / "clusters" / "cluster-list.json").read_bytes()
     assert hashlib.sha256(listing).hexdigest() == summary["cluster_list_sha256"]
     bad = runner.invoke(cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "dr9"])
     assert bad.exit_code != 0 and "'trial' or 'uc06'" in str(bad.exception)
+
+
+@pytest.mark.req("STL-044")
+def test_a_screen_whose_uc06_test_counts_says_so_beside_its_exploratory_candidates(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = cmd._uc06_test
+
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {**real(*args, **kwargs), "counts": True, "not_counted_because": []}
+
+    monkeypatch.setattr(cmd, "_uc06_test", counted)
+    result = runner.invoke(
+        cli.app, ["companions", "screen", "--sweep", "gaia-dr3", "--protocol", "uc06", "--stars", "dr3"]
+    )
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.stdout)
+    assert summary["predeclared_test_counts"] is True and summary["status"] == "EXPLORATORY"
 
 
 def _dr4_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:

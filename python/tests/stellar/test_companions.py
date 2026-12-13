@@ -389,6 +389,41 @@ def test_a_measured_flux_ratio_makes_a_heavier_partner_dark_only_when_it_is_belo
 
 
 @pytest.mark.req("STL-044")
+def test_the_narrow_reading_judges_orbital_m1_only_and_is_reported_beside_the_verdict() -> None:
+    """Amendment 1 promises the count under ORBITAL_M1 only (Leigh kept it, 13 December 2026)."""
+    narrow = c.narrow_reading(UC06)
+    assert narrow is not None and "measured_flux_ratio" not in narrow["orbits"]
+    assert narrow["orbits"]["combination_methods"] == ["Orbital+M1", "ORBITAL_M1"]
+    assert UC06["orbits"]["combination_methods"] == ["Orbital+M1", "ORBITAL_M1", "ORBITAL_LIA_M1"], "untouched"
+    assert c.narrow_reading(c.load_settings()) is None, "the DR3 trial has no measured rule"
+    orbits = orbit_rows([0.93], [9.0], [2.06], [185.3], [False])
+    orbits["combination_method"] = np.asarray(["ORBITAL_LIA_M1"], dtype=object)
+    orbits["fluxratio_upper"] = np.asarray([0.038])
+    orbits["m2_lower"] = np.asarray([4.75])
+    assert c.judge(orbits, UC06)[1][0] == c.COMPACT and c.judge(orbits, narrow)[1][0] == c.UNUSABLE
+    clusters = [
+        {
+            "cluster_id": "A",
+            "members": 100,
+            "flagged_orbits": 1,
+            "flagged_expected": 0.5,
+            "flagged_field_p": 0.4,
+            "flagged_orbits_narrow": 0,
+            "flagged_expected_narrow": 0.3,
+            "flagged_field_p_narrow": 1.0,
+            "wobblers": 3,
+            "wobblers_expected": 2.0,
+            "wobblers_field_p": 0.3,
+        },
+    ]
+    test = c.stacked_test(clusters, UC06)
+    assert test["dark_partners"] == 1 and test["verdict"] == "inconclusive"
+    n = test["narrow_reading"]
+    assert n["reported_only"] and n["dark_partners"] == 0 and n["dark_partners_expected"] == 0.3
+    assert "narrow_reading" not in c.stacked_test([{k: v for k, v in clusters[0].items() if "narrow" not in k}], UC06)
+
+
+@pytest.mark.req("STL-044")
 def test_a_sources_healpix_pixel_comes_from_its_source_id_and_crowding_counts_every_source() -> None:
     level12 = np.asarray([0, 1, 4, 5, 4 * 4 + 3], dtype=np.int64)
     ids = level12 * 2**35 + 7

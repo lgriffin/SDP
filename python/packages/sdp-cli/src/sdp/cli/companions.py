@@ -539,6 +539,8 @@ def companions_screen(
             "fits_reused": sum(1 for c in result["clusters"] if c.get("iso_from")),
             "partners_heavier_than_living": len(heavy),
         }
+    # status labels the candidates (always EXPLORATORY); whether UC-06's preregistered test counts is this
+    summary["predeclared_test_counts"] = bool(summary.get("test", {}).get("counts"))
     (target / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True), "utf-8")
     _say(
         f"{summary['clusters_screened']:,} clusters screened ({summary['members']:,} members): "

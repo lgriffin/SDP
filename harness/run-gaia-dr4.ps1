@@ -119,6 +119,8 @@ if ((Want "screen") -and -not $SkipCopy -and $bh1Failed) {
         if (Test-Path -LiteralPath $summary) {
             $s = Get-Content -Raw -LiteralPath $summary | ConvertFrom-Json
             Write-Host "verdict: $($s.test.verdict)  counts: $($s.test.counts)  not counted because: $($s.test.not_counted_because -join '; ')"
+            $n = $s.test.narrow_reading
+            if ($n) { Write-Host "narrow reading (ORBITAL_M1 only, reported beside the verdict): $($n.dark_partners) dark partners against $($n.dark_partners_expected) expected, p $($n.p)" }
         }
     }
 }

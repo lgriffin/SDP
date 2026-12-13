@@ -272,6 +272,20 @@ def judge(
     return masses, verdicts(masses["m2_lower_msun"], is_dark(orbits, settings), usable, settings)
 
 
+def narrow_reading(settings: Mapping[str, Any]) -> dict[str, Any] | None:
+    """UC-06 amendment 1's narrower reading, reported beside the verdict and never deciding it: the
+    settings without the measured-flux-ratio methods (``ORBITAL_LIA_M1``), so only ``Orbital+M1`` and its
+    DR4 name ``ORBITAL_M1`` are judged, by v1's main-sequence rule. None when there is no measured rule."""
+    o = settings.get("orbits", {})
+    measured = o.get("measured_flux_ratio")
+    if not measured:
+        return None
+    left_out = set(measured["methods"])
+    narrow = {k: v for k, v in o.items() if k != "measured_flux_ratio"}
+    narrow["combination_methods"] = [m for m in o["combination_methods"] if m not in left_out]
+    return {**settings, "orbits": narrow}
+
+
 # --- the field: wobble baseline and rates ---------------------------------------------------------
 
 
@@ -484,6 +498,24 @@ def stacked_test(clusters: Sequence[Mapping[str, Any]], settings: Mapping[str, A
     else:
         verdict = "inconclusive"
     wob, wob_exp, wob_p, wob_holm = _stack(used, "wobblers", "wobblers_expected", "wobblers_field_p")
+    narrow: dict[str, Any] = {}
+    if used and all("flagged_orbits_narrow" in c for c in used):
+        n_obs, n_exp, n_p, n_holm = _stack(
+            used, "flagged_orbits_narrow", "flagged_expected_narrow", "flagged_field_p_narrow"
+        )
+        reading = narrow_reading(settings)
+        narrow = {
+            "narrow_reading": {
+                "reported_only": True,
+                "why": "UC-06 amendment 1 promises this count beside the verdict: ORBITAL_M1 only, the closest "
+                "literal match to v1",
+                "combination_methods": reading["orbits"]["combination_methods"] if reading else None,
+                "dark_partners": n_obs,
+                "dark_partners_expected": _r(n_exp),
+                "p": _r(n_p),
+                "holm_p": {c["cluster_id"]: _r(x) for c, x in zip(used, n_holm, strict=True)},
+            }
+        }
     return {
         "verdict": verdict,
         "decided_by": "dark-partners",
@@ -502,6 +534,7 @@ def stacked_test(clusters: Sequence[Mapping[str, Any]], settings: Mapping[str, A
             "holm_p": {c["cluster_id"]: _r(x) for c, x in zip(used, wob_holm, strict=True)},
             "dr3_baseline": t["wobble"]["dr3_dry_run"],
         },
+        **narrow,
     }
 
 
@@ -673,6 +706,18 @@ def field_orbit_share(
         return np.where(total > 0, flagged / total, 0.0)
 
 
+def _narrow_counts(
+    row: dict[str, Any], share: NDArray[np.float64], gi: NDArray[np.int64], pi: NDArray[np.int64]
+) -> dict[str, Any]:
+    observed = int(row.get("flagged_orbits_narrow", 0))
+    expected = float(share[gi, pi].sum())
+    return {
+        "flagged_orbits_narrow": observed,
+        "flagged_expected_narrow": expected,
+        "flagged_field_p_narrow": _r(poisson_tail(observed, expected)),
+    }
+
+
 def screen(
     clusters: Sequence[Cluster],
     stars: Mapping[str, Array],
@@ -713,6 +758,8 @@ def screen(
     for i, s in enumerate(orbit_ids):
         orbit_rows.setdefault(int(s), []).append(i)
     orbit_share = field_orbit_share(orbits, field, settings)
+    narrow = narrow_reading(settings)
+    narrow_share = field_orbit_share(orbits, field, narrow) if narrow is not None else None
     crowded = bool(settings.get("crowding"))
     if crowded and "crowding" not in stars:
         raise ValueError("these settings declare a crowding axis: the stars need a crowding column")
@@ -759,6 +806,7 @@ def screen(
         else:
             expected_wob = float(wobble_share[gi[good], pi[good]].sum())
         expected_orb = float(orbit_share[gi[good], pi[good]].sum())
+        narrow_row: dict[str, Any] = {}
         wob = int(np.sum(z_all[mem] > z_min))
         with_orbit = [(r, o) for r in mem for o in orbit_rows.get(int(ids[r]), [])]
         fp_err = fp.parallax_spread / math.sqrt(max(len(mem), 1))
@@ -769,6 +817,11 @@ def screen(
             o_idx = np.asarray([o for _, o in with_orbit])
             sub = {k: np.asarray(v)[o_idx] for k, v in orbits.items()}
             masses, verdict = judge(sub, settings, np.full(len(o_idx), fp.parallax), np.full(len(o_idx), fp_err))
+            if narrow is not None:
+                _, narrow_verdict = judge(sub, narrow, np.full(len(o_idx), fp.parallax), np.full(len(o_idx), fp_err))
+                narrow_row["flagged_orbits_narrow"] = len(
+                    {int(ids[r]) for j, (r, _) in enumerate(with_orbit) if str(narrow_verdict[j]) in FLAGGED}
+                )
             mist = _mist_masses(stars, [r for r, _ in with_orbit], sub, masses, iso_fit, grid)
             for j, (r, _) in enumerate(with_orbit):
                 v = str(verdict[j])
@@ -816,6 +869,7 @@ def screen(
                 "flagged_orbits": len(flagged_members),
                 "flagged_expected": expected_orb,
                 "flagged_field_p": _r(poisson_tail(len(flagged_members), expected_orb)),
+                **(_narrow_counts(narrow_row, narrow_share, gi[good], pi[good]) if narrow_share is not None else {}),
                 **iso_row,
             }
         )
