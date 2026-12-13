@@ -286,7 +286,7 @@ def test_a_uc06_screen_matches_the_field_on_crowding_and_gives_the_stacked_verdi
     assert summary["test"]["clusters_in_test"] == 1
     assert summary["test"]["verdict"] in ("H1", "H0", "inconclusive")
     # invented DR3 stars and an invented sweep: the verdict is shown but does not count
-    assert summary["test"]["counts"] is False
+    assert summary["test"]["counts"] is False and summary["status"] == "EXPLORATORY"
     why = " ".join(summary["test"]["not_counted_because"])
     assert "not gaia:DR4" in why and "not the predeclared one" in why
     assert summary["test"]["gaia_bh1_flagged"] is True and "Gaia BH1" not in why

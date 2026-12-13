@@ -79,7 +79,7 @@ The verdict, the counts and expected counts, the per-cluster table, every flagge
 
 ## Amendment 1: Gaia DR4's binary-mass vocabulary (11 December 2026)
 
-**Status: proposed by Claude on 11 December 2026 for Leigh's review. It takes effect only when Leigh merges it.**
+**Status: adopted. Proposed by Claude on 11 December 2026 for Leigh's review; Leigh merged it on 11 December 2026 (PR #217), before any DR4 cluster was screened.**
 
 **When and what was seen.** Gaia DR4 was released on 2 December 2026. On 11 December the DR4 table and
 column names were checked against the archive's `TAP_SCHEMA` (PR #217). Only one DR4 star was looked at
@@ -140,3 +140,4 @@ literal match to v1) beside it.
 - 1.0.0, 18 November 2026: after code review, H0 needs at least 3 expected dark partners, the release joined the pinned settings, and a verdict counts only on DR4 data, the predeclared cluster list and a flagged Gaia BH1. Earlier the same day: after the DR3 dry run already gave a wobble excess, Leigh chose dark partners to decide; the wobble excess is reported only. Cluster list hash added.
 - After the lock, 18 November 2026: the tag and Zenodo DOI were added to this file. This is a record of the lock, not an amendment; no hypothesis, setting, threshold or hash changed.
 - 1.1.0, 11 December 2026: **Amendment 1** (above), after DR4's release and before any cluster was screened. DR4's binary-mass vocabulary was added to the orbit settings; nothing was removed. `UC06_FROZEN_SHA256` changed; v1's hash is kept as `UC06_V1_FROZEN_SHA256`.
+- 11 December 2026: Leigh merged amendment 1 (PR #217); it was adopted then. This entry only records that; nothing else changed.
